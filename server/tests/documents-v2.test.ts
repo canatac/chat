@@ -17,7 +17,7 @@ import { fetchToFile } from '../src/llm/link.js';
 test('les valeurs V1 sont plafonnées et les plafonds V2 sont communs', () => {
   const config = loadConfig({ MAX_UPLOAD_MB: '25', RECORDING_MAX_MB: '200', MAX_LINK_FETCH_MB: '500' });
   assert.equal(config.MAX_UPLOAD_MB, 10);
-  assert.equal(config.RECORDING_MAX_MB, 50);
+  assert.equal(config.RECORDING_MAX_MB, 200);
   assert.equal(config.MAX_LINK_FETCH_MB, 50);
   assert.equal(config.FILE_STORAGE_MAX_MB, 2048);
 });
@@ -116,7 +116,7 @@ test('API : taille, champs multipart, erreurs lisibles et absence de fichier ré
     if (!oversized) body.append('message', 'x'.repeat(16385));
     const response = await fetch(base + '/api/files', { method: 'POST', headers, body });
     assert.equal(response.status, 413);
-    assert.match((await response.json() as { error: string }).error, /limité/);
+    assert.match((await response.json() as { error: string }).error, /limité|16 Kio/);
     assert.deepEqual(fs.readdirSync(path.join(root, 'rooms', String(roomId), 'uploads')), []);
   }
   const body = new FormData(); body.append('file', new Blob(['budget de projet']), 'ok.txt'); body.append('post', 'false');

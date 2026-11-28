@@ -262,11 +262,11 @@ test('la saisie expire par connexion et l’assistant reste actif jusqu’à sa 
   const post = (content: string) => api(base, '/messages', { token: account.token, method: 'POST', body: { content } });
   const busy = activity((event) => event.assistantResponding === true);
   const firstRequest = once(provider, 'request');
-  assert.equal((await post('/ask Première question')).status, 201);
+  assert.equal((await post('@assistant Première question')).status, 201);
   const [, firstResponse] = await firstRequest;
   await busy;
   const secondRequest = once(provider, 'request');
-  assert.equal((await post('/resume')).status, 201);
+  assert.equal((await post('@assistant Résume')).status, 201);
   const [, secondResponse] = await secondRequest;
 
   const failed = waitForMessage(observer, (event) => event.message?.content.includes("Erreur lors de l'appel au LLM") === true);
@@ -442,7 +442,7 @@ test('création de salons, invitations, profils, révocation et droits par rôle
   })).status, 410);
 });
 
-test('étanchéité des fichiers, de /lien, des appels et de la conversation, archivage réversible', async (t) => {
+test('étanchéité des fichiers, de @assistant importe, des appels et de la conversation, archivage réversible', async (t) => {
   const { base, dir } = await start(t);
   const alpha = await register(base, 'isolation-a@example.test', 'Salon A');
   const beta = await register(base, 'isolation-b@example.test', 'Salon B');
@@ -470,7 +470,7 @@ test('étanchéité des fichiers, de /lien, des appels et de la conversation, ar
   const port = (source.address() as AddressInfo).port;
   const linked = waitForMessage(first, (event) => event.type === 'message' && event.message?.content.includes('Original :'));
   assert.equal((await api(base, '/messages', {
-    method: 'POST', token: alpha.token, body: { content: '/lien http://127.0.0.1:' + port + '/notes.txt' },
+    method: 'POST', token: alpha.token, body: { content: '@assistant importe http://127.0.0.1:' + port + '/notes.txt' },
   })).status, 201);
   await linked;
   const { files } = await (await api(base, '/files', { token: alpha.token })).json() as { files: { id: number }[] };

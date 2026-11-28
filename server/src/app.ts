@@ -27,6 +27,9 @@ import { mountRoomAdmin, parseRoomId, publicAccount } from './room-admin.js';
 import { LEGACY_ROOM_ID, RoomDirectory, type Account } from './rooms.js';
 import { AIGuard, type AnalyzerFactory } from './security/ai-guard.js';
 import { mountSecurity } from './security/routes.js';
+import { MediaTasks } from './recordings/media-tasks.js';
+import { RecordingSegments, RECORDING_SEGMENT_BYTES } from './recordings/segments.js';
+import { CallAssistant } from './recordings/assistant.js';
 
 export interface PublicUser {
   id: number;
@@ -135,6 +138,7 @@ export interface CallInfo {
   participants: PublicUser[];
   active: boolean;
   recording: CallRecording | null;
+  assistantEnabled: boolean;
 }
 
 export interface ServerContext {
@@ -210,6 +214,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       startedBy: toPublicUser(startedBy),
       participants: [...activeCall.participants].map((id) => toPublicUser(db.getUserById(id) as UserRow)),
       active: true,
+      assistantEnabled: Boolean(db.recordingSegments.assistance(activeCall.row.id)?.enabled),
       recording: activeCall.recording
         ? {
             id: activeCall.recording.id,
@@ -312,10 +317,13 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
 
   function saveUserMessage(userId: number, content: string, hints: Mention[] = [], useMentions = true, fileIds: number[] = []) {
     const members = useMentions && content.includes('@') ? directory.listMembers(roomId) : [];
-    const mentions = members.length ? resolveMentions(content, members, hints) : [];
+    const bot = db.getBot();
+    const mentionable = [...members.filter((member) => member.alias.toLowerCase() !== 'assistant'), { id: bot.id, alias: 'assistant' }];
+    const mentions = useMentions ? resolveMentions(content, mentionable, hints) : [];
     const row = db.insertMessage(userId, content, mentions);
+    if (activeCall && userId !== bot.id) db.recordingSegments.linkMessage(activeCall.row.id, row.id, parseCommand(content) ? 'answer' : 'chat');
     db.attachDocuments(row.id, fileIds);
-    const notifications = db.createMentionNotifications(row.id, mentionRecipients(userId, mentions, members));
+    const notifications = db.createMentionNotifications(row.id, mentionRecipients(userId, mentions.filter((mention) => mention.userId !== bot.id), members));
     return { row, notifications };
   }
 
@@ -335,7 +343,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   }
 
   function dispatchCommand(msg: SerializedMessage): void {
-    if (msg.content.trimStart().startsWith('/')) {
+    if (parseCommand(msg.content)) {
       const task = handleCommand(
         {
           db,
@@ -775,7 +783,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       const cmd = parseCommand(text);
       if (post && cmd && !supportsDocuments(cmd)) {
         discardUploadedFile(uploaded);
-        res.status(400).json({ error: 'Utiliser /ask, /resume ou /solve avec un document joint.' });
+        res.status(400).json({ error: 'Mentionner @assistant pour lui adresser le document joint.' });
         return;
       }
       let hints: Mention[] = [];
@@ -1249,7 +1257,104 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     res.download(path.join(uploadsDir, file.path), file.name);
   });
 
-  const recordUpload = config.fileResources!.upload(uploadsDir, config.RECORDING_MAX_MB);
+  const recordUpload = config.fileResources!.upload(uploadsDir, config.RECORDING_MAX_MB, { timeoutMs: 900_000 });
+  const finalizingTakes = new Set<string>();
+  const trackTask = (task: Promise<unknown>) => {
+    commandTasks.add(task as Promise<void>);
+    void task.finally(() => commandTasks.delete(task as Promise<void>)).catch(() => {});
+  };
+  const callAssistant = new CallAssistant(db, config, (callId, text) => {
+    const publication = db.transaction(() => saveUserMessage(db.getBot().id, text));
+    db.recordingSegments.linkMessage(callId, publication.row.id, 'question');
+    publishUserMessage(publication);
+  });
+  const recordingSegments = new RecordingSegments(config, db, uploadsDir, async (recording) => {
+    broadcast({ type: 'callTranscript', callId: recording.call_id, ...recordingSegments.status(recording.id) });
+    trackTask(callAssistant.consider(recording.call_id));
+  });
+
+  function ownedRecording(req: express.Request) {
+    const recording = db.getRecording(String(req.params.recordingId));
+    if (!recording || recording.call_id !== Number(req.params.id)) throw new DocumentError(404, 'Prise introuvable dans ce salon.');
+    if (recording.user_id !== req.user?.id) throw new DocumentError(403, 'Seul l’auteur de la prise peut en déposer les segments.');
+    return recording;
+  }
+
+  app.put('/api/calls/:id/recording/:recordingId/segments/:index', async (req, res) => {
+    try {
+      const recording = ownedRecording(req);
+      if (recording.file_id || finalizingTakes.has(recording.id)) throw new DocumentError(409, 'Cette prise est déjà finalisée ou en cours de finalisation.');
+      if (!/^\d+$/.test(String(req.params.index))) throw new DocumentError(400, 'Numéro de segment invalide.');
+      const status = await recordingSegments.append(req, recording, Number(req.params.index));
+      trackTask(recordingSegments.transcribe(recording));
+      res.status(status.duplicate ? 200 : 201).json(status);
+    } catch (error) {
+      if (!res.destroyed) res.status(error instanceof DocumentError ? error.statusCode : 500).json({ error: error instanceof DocumentError ? error.message : 'Envoi du segment interrompu. Réessayer.' });
+    }
+  });
+
+  app.get('/api/calls/:id/recording/:recordingId', (req, res) => {
+    try { const recording = ownedRecording(req); res.json({ ...recordingSegments.status(recording.id), fileId: recording.file_id }); }
+    catch (error) { res.status(error instanceof DocumentError ? error.statusCode : 500).json({ error: error instanceof Error ? error.message : 'Prise introuvable.' }); }
+  });
+
+  app.post('/api/calls/:id/assistant', (req, res) => {
+    if (!activeCall || activeCall.row.id !== Number(req.params.id) || !activeCall.participants.has(req.user?.id ?? -1)) {
+      res.status(403).json({ error: 'Rejoindre cet appel pour modifier son assistant.' }); return;
+    }
+    const body = z.object({ enabled: z.boolean() }).safeParse(req.body);
+    if (!body.success) { res.status(400).json({ error: 'enabled requis.' }); return; }
+    db.recordingSegments.enable(activeCall.row.id, req.user!.id, body.data.enabled);
+    broadcastCall(); res.json({ call: serializeCall() });
+  });
+
+  app.post('/api/calls/:id/recording/:recordingId/complete', async (req, res) => {
+    let id: string | undefined;
+    try {
+      const recording = ownedRecording(req);
+      if (recording.file_id) { res.json({ file: toPublicFile(db.getFileById(recording.file_id)!), duplicate: true, transcriptPending: false }); return; }
+      const body = z.object({ segments: z.number().int().min(1).max(100000) }).safeParse(req.body);
+      if (!body.success) throw new DocumentError(400, 'Le nombre de segments est requis.');
+      if (finalizingTakes.has(recording.id)) throw new DocumentError(409, 'Assemblage en cours. Réessayer dans quelques secondes.');
+      id = recording.id; finalizingTakes.add(id);
+      const assembled = await recordingSegments.assemble(recording, body.data.segments);
+      const callRow = db.getCallById(recording.call_id)!;
+      const file = db.transaction(() => {
+        const message = db.insertMessage(recording.user_id, `🎙️ Enregistrement de l’appel${callRow.title ? ` « ${callRow.title} »` : ''}`);
+        const row = db.insertFile(recording.user_id, message.id, `appel-${recording.call_id}-${recording.created_at}.${assembled.ext}`, assembled.mime, assembled.size, assembled.path, recording.call_id, null, 'recording');
+        db.setRecordingFile(recording.id, row.id);
+        return row;
+      });
+      broadcast({ type: 'message', message: serializeMessage(db, db.getMessageById(file.message_id!)!) });
+      docsChanged();
+      trackTask((async () => {
+        await recordingSegments.transcribe(recording, true);
+        const parts = db.recordingSegments.list(recording.id);
+        if (sttConfigured(config) && parts.some((part) => part.transcript === null)) {
+          postBotMessage('Certains segments de l’appel restent à transcrire. L’audio est sauvegardé ; le compte rendu automatique attend une transcription complète.'); return;
+        }
+        if (sttConfigured(config)) {
+          const text = parts.map((part) => part.transcript ?? '').join('\n\n');
+          const transcriptPath = `transcript-${randomUUID()}.txt`;
+          config.fileResources!.writeText(path.join(uploadsDir, transcriptPath), text);
+          const transcript = db.insertFile(db.getBot().id, null, `Transcription — ${file.name}.txt`, 'text/plain', Buffer.byteLength(text), transcriptPath, recording.call_id, null, 'transcript');
+          config.documents!.enqueue(db, transcript.id);
+          docsChanged();
+          if (db.recordingSegments.assistance(recording.call_id)?.enabled && config.LLM_MODEL && text.trim().length >= 100) {
+            try {
+              await config.documents!.waitReady(db, transcript.id);
+              const report = await deriveDocument({ db, config, uploadsDir, userId: recording.user_id }, transcript, 'cr');
+              const publication = db.transaction(() => saveUserMessage(db.getBot().id, '📝 Compte rendu et actions à suivre de l’appel. Les propositions de l’IA restent à valider par les participants.', [], true, [report.id]));
+              publishUserMessage(publication); docsChanged();
+            } catch { postBotMessage('Le compte rendu automatique n’a pas pu être généré. La transcription est sauvegardée ; vérifier LinGuard et la configuration IA puis réessayer depuis les documents.'); }
+          }
+        }
+        recordingSegments.removeSources(recording.id, assembled.path);
+      })());
+      res.status(201).json({ file: toPublicFile(file), transcriptPending: sttConfigured(config) });
+    } catch (error) { res.status(error instanceof DocumentError ? error.statusCode : 500).json({ error: error instanceof DocumentError ? error.message : 'Finalisation impossible. Les segments restent conservés ; réessayer.' }); }
+    finally { if (id) finalizingTakes.delete(id); }
+  });
 
   app.post('/api/calls/:id/recording/start', (req, res) => {
     if (!activeCall || activeCall.row.id !== Number(req.params.id)) {
@@ -1263,8 +1368,9 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     }
     activeCall.recording = { id: randomUUID(), startedBy: req.user?.id ?? -1, startedAt: Date.now() };
     db.insertRecording({ id: activeCall.recording.id, callId: activeCall.row.id, userId: activeCall.recording.startedBy, fileId: null });
+    if (!db.recordingSegments.assistance(activeCall.row.id)) db.recordingSegments.enable(activeCall.row.id, activeCall.recording.startedBy, true);
     broadcastCall();
-    res.json({ call: serializeCall(), recordingId: activeCall.recording.id });
+    res.json({ call: serializeCall(), recordingId: activeCall.recording.id, maxBytes: config.RECORDING_MAX_MB * MiB, segmentBytes: RECORDING_SEGMENT_BYTES });
   });
 
   app.post('/api/calls/:id/recording/stop', (req, res) => {
@@ -1563,14 +1669,14 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     docsChanged();
   });
   return { app, db, broadcast, connect, onlineUserIds, activateContact, removeMember, archive, guard,
-    commandsDone: () => Promise.allSettled([...commandTasks]) };
+    commandsDone: async () => { await recordingSegments.close(); while (commandTasks.size) await Promise.allSettled([...commandTasks]); } };
 }
 
 export function createServer(config: Config, dataDir: string, analyzer?: AnalyzerFactory): ServerContext {
   const db = new DB(dataDir);
   const resources = new FileResources(dataDir, config.FILE_STORAGE_MAX_MB * MiB, config.FILE_STORAGE_MIN_FREE_MB * MiB);
   const documents = new DocumentQueue(config.TIKA_URL, config.RAG_CHUNK_SIZE, resources);
-  config = { ...config, fileResources: resources, documents };
+  config = { ...config, fileResources: resources, documents, mediaTasks: new MediaTasks() };
   const directory = new RoomDirectory(dataDir, db, config.ADMIN_NAMES, config.SUPERADMIN_NAMES);
   directory.bootstrapSuperadmin(hashPassword, config.SUPERADMIN_PASSWORD ?? '');
   const runtimes = new Map<number, ReturnType<typeof createRoomRuntime>>();

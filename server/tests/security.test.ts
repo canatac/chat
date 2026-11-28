@@ -124,11 +124,11 @@ test('un contact extrait par OCR reste soumis au blocage puis au masquage LinGua
   const f = await fixture(t, 'http://127.0.0.1:' + (tika.address() as AddressInfo).port);
   const id = await f.upload('scan.pdf', Buffer.from('%PDF-test'));
   await f.wait(async () => f.db.getFileById(id)?.document_status === 'ready' ? true : undefined);
-  await f.send('/ask Quel est le contact du projet ?');
+  await f.send('@assistant Quel est le contact du projet ?');
   await f.bot('politique MaelGard bloque');
   assert.equal(f.sent.length, 0);
   await f.policy('anonymize');
-  await f.send('/ask Donne le contact du projet');
+  await f.send('@assistant Donne le contact du projet');
   await f.bot('Réponse externe 1');
   assert.equal(f.sent[0].includes(pii), false);
   assert.match(f.sent[0], /\[EMAIL\]/);
@@ -139,11 +139,11 @@ test('bloque par défaut, masque le contexte complet et persiste uniquement les 
   const f = await fixture(t);
   assert.deepEqual((await f.state()).policy, { detection: 'block', modelErrors: 'fail-closed', version: 1 });
   await f.send('Note historique Élodie 🧪 ' + pii);
-  await f.send('/ask Résume cette note');
+  await f.send('@assistant Résume cette note');
   await f.bot('politique MaelGard bloque');
   assert.equal(f.sent.length, 0);
   await f.policy('anonymize');
-  await f.send('/ask Question avec ' + pii);
+  await f.send('@assistant Question avec ' + pii);
   await f.bot('Réponse externe 1');
   assert.equal(f.sent.length, 1);
   assert.equal(f.sent[0].includes(pii), false);
@@ -162,7 +162,7 @@ test('explique les sources et mémorise le masquage sans changer la politique, l
   await f.send('Note historique Élodie 🧪 ' + pii);
   const file = f.db.insertFile(f.db.getUserByName('Alice')!.id, null, 'document.txt', 'text/plain', 100, 'document.txt', null);
   f.db.insertChunk(file.id, 0, 'Document de suivi. Contact : ' + pii);
-  await f.send('/ask Résume ce document');
+  await f.send('@assistant Résume ce document');
   const review = await f.wait(async () => (await f.state()).reviews[0]);
   assert.deepEqual(review.sources, [{ kind: 'documents', count: 1 }, { kind: 'history', count: 1 }]);
   assert.equal(review.count, 2);
@@ -178,7 +178,7 @@ test('explique les sources et mémorise le masquage sans changer la politique, l
   const history = await (await f.api('/messages', f.admin)).json() as { messages: { content: string }[] };
   assert.ok(history.messages.some(({ content }) => content === 'Note historique Élodie 🧪 ' + pii));
 
-  await f.send('/ask Nouvelle question sur le document');
+  await f.send('@assistant Nouvelle question sur le document');
   await f.bot('Réponse externe 2');
   assert.deepEqual((await f.state()).reviews, []);
   assert.ok(f.analyzed.slice(-1)[0].some((text) => text.includes(pii)));
@@ -190,7 +190,7 @@ test('explique les sources et mémorise le masquage sans changer la politique, l
     assert.ok(body.messages.every((message) => Object.keys(message).sort().join(',') === 'content,role'));
   }
 
-  await f.send('/ask Résume ce document', f.member);
+  await f.send('@assistant Résume ce document', f.member);
   const memberReview = await f.wait(async () => (await f.state(f.member)).reviews[0]);
   assert.equal(memberReview.rememberedCount, 0);
   assert.equal((await f.state(f.member)).remembered, 0);
@@ -198,7 +198,7 @@ test('explique les sources et mémorise le masquage sans changer la politique, l
   assert.equal((await f.api('/security/masking', f.member, 'DELETE')).status, 204);
   assert.equal((await f.state()).remembered, 1);
 
-  await f.send('/ask Nouvelle référence du document : ' + otherPii);
+  await f.send('@assistant Nouvelle référence du document : ' + otherPii);
   const next = await f.wait(async () => (await f.state()).reviews[0]);
   assert.deepEqual(next.sources, [{ kind: 'question', count: 1 }]);
   assert.equal(next.count, 1);
@@ -215,7 +215,7 @@ test('explique les sources et mémorise le masquage sans changer la politique, l
   assert.equal(JSON.stringify({ rules, audit }).includes(otherPii), false);
   assert.equal((await f.api('/security/masking', f.admin, 'DELETE')).status, 204);
   assert.equal((await f.state()).remembered, 0);
-  await f.send('/ask Encore une demande');
+  await f.send('@assistant Encore une demande');
   const forgotten = await f.wait(async () => (await f.state()).reviews[0]);
   assert.equal(forgotten.rememberedCount, 0);
   assert.equal((await f.api('/security/reviews/' + forgotten.id, f.admin, 'POST', { action: 'cancel' })).status, 204);
@@ -283,7 +283,7 @@ test('réserve la politique aux administrateurs et ne permet que l’annulation 
   assert.equal((await f.api('/security/policy', f.member, 'PUT', { ...original, detection: 'ask' })).status, 403);
   await f.policy('ask');
   assert.equal((await f.api('/security/policy', f.admin, 'PUT', { ...original, detection: 'anonymize' })).status, 409);
-  await f.send('/ask Mon contact est ' + pii);
+  await f.send('@assistant Mon contact est ' + pii);
   const review = await f.wait(async () => (await f.state()).reviews[0]);
   assert.equal(JSON.stringify(review).includes(pii), false);
   assert.equal(f.sent.length, 0);
@@ -294,12 +294,12 @@ test('réserve la politique aux administrateurs et ne permet que l’annulation 
   await f.bot('Réponse externe 1');
   assert.equal(f.sent[0].includes(pii), false);
   assert.equal((await f.api('/security/reviews/' + review.id, f.admin, 'POST', { action: 'anonymize' })).status, 409);
-  await f.send('/ask Autre demande ' + pii);
+  await f.send('@assistant Autre demande ' + pii);
   const cancelled = await f.wait(async () => (await f.state()).reviews[0]);
   assert.equal((await f.api('/security/reviews/' + cancelled.id, f.admin, 'POST', { action: 'cancel' })).status, 204);
   await f.bot('annulée');
   assert.equal(f.sent.length, 1);
-  await f.send('/ask En attente ' + pii);
+  await f.send('@assistant En attente ' + pii);
   const stale = await f.wait(async () => (await f.state()).reviews[0]);
   await f.policy('block');
   assert.equal((await f.api('/security/reviews/' + stale.id, f.admin, 'POST', { action: 'anonymize' })).status, 409);
@@ -309,19 +309,19 @@ test('réserve la politique aux administrateurs et ne permet que l’annulation 
 test('le fail-open des modèles conserve le blocage des PII et un service indisponible bloque toujours', async (t) => {
   const f = await fixture(t);
   f.modelErrors();
-  await f.send('/ask Une question sans PII');
+  await f.send('@assistant Une question sans PII');
   await f.bot('politique MaelGard');
   assert.equal(f.sent.length, 0);
   await f.policy('block', 'fail-open');
-  await f.send('/ask Contact ' + pii);
+  await f.send('@assistant Contact ' + pii);
   await f.bot('données personnelles');
   assert.equal(f.sent.length, 0);
   await f.policy('anonymize', 'fail-open');
-  await f.send('/ask Contact ' + pii);
+  await f.send('@assistant Contact ' + pii);
   await f.bot('Réponse externe 1');
   assert.equal(f.sent[0].includes(pii), false);
   f.unavailable();
-  await f.send('/ask Encore une question');
+  await f.send('@assistant Encore une question');
   await f.bot('service local MaelGard');
   assert.equal(f.sent.length, 1);
 });

@@ -1,9 +1,10 @@
 import type { Config } from '../config.js';
 import type { DB } from '../db.js';
 import { askLLM, llmConfigured } from './index.js';
-import { buildDocumentUserMessage, buildSystemPrompt, buildUserMessage, formatContext, parseCommand, supportsDocuments, COMMAND_HELP } from './commands.js';
+import { handleLinkCommand } from './link.js';
+import { COMMAND_HELP } from './commands.js';
+import { buildDocumentUserMessage, buildSystemPrompt, buildUserMessage, formatContext, parseCommand, supportsDocuments } from './commands.js';
 import { buildDocsSection, retrieveRelevantChunks } from './rag.js';
-import { handleLinkCommand, maybeAutoLink } from './link.js';
 import { costUsd, type Usage } from './pricing.js';
 import type { ChatMessage } from './providers.js';
 import { DOCUMENT_LIMITS, DocumentError } from '../documents/limits.js';
@@ -24,15 +25,9 @@ export async function handleCommand(
 ): Promise<void> {
   const cmd = parseCommand(msg.content);
   if (!cmd) return;
-  if (cmd.name === 'lien') {
-    void handleLinkCommand(deps, msg, cmd.arg);
-    return;
-  }
-  if (!cmd && (await maybeAutoLink(deps, msg))) return;
-  if (cmd.name === 'help') {
-    deps.postBot(COMMAND_HELP);
-    return;
-  }
+  if (/^(aide|help)\s*$/i.test(cmd.arg)) { deps.postBot(COMMAND_HELP); return; }
+  const media = /^(?:importe|télécharge)\s+(https?:\/\/\S+)([\s\S]*)$/i.exec(cmd.arg);
+  if (media) { await handleLinkCommand(deps, msg, media[1] + media[2]); return; }
   if (!llmConfigured(deps.config)) {
     deps.postBot('LLM non configuré côté serveur : définir LLM_PROVIDER, LLM_MODEL et LLM_API_KEY/LLM_BASE_URL dans le .env.');
     return;
@@ -82,10 +77,9 @@ export async function handleCommand(
     const rows = deps.db.listMessagesJoined(deps.config.LLM_CONTEXT_MESSAGES, msg.id).reverse();
     const context = formatContext(rows);
     let docs = '';
-    if (cmd.name === 'ask' || cmd.name === 'solve') {
-      const query = cmd.name === 'solve' ? `${cmd.arg}\n${context.slice(-800)}` : cmd.arg;
-      docs = buildDocsSection(retrieveRelevantChunks(deps.db, query, deps.config.RAG_TOP_K));
-    }
+    docs = buildDocsSection(retrieveRelevantChunks(deps.db, cmd.arg, deps.config.RAG_TOP_K));
+    const call = deps.db.getActiveCall();
+    if (call) docs += '\n\n' + deps.db.recordingSegments.context(call.id);
     const messages: ChatMessage[] = [
       { role: 'system', content: buildSystemPrompt() },
       buildUserMessage(cmd, context, docs),

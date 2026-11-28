@@ -48,9 +48,10 @@ export async function deriveDocument(deps: DeriveDeps, file: FileRow, kind: Deri
   if (!llmConfigured(deps.config)) throw new HttpError(503, 'LLM non configuré : définir LLM_MODEL dans le .env pour générer un résumé / compte-rendu');
   const meetingId = file.call_id === null ? null : deps.db.getCallById(file.call_id)?.meeting_id;
   const meeting = meetingId ? deps.db.agenda.get(meetingId) : undefined;
-  const context = meeting ? '\n\nContexte de la réunion planifiée (à distinguer de ce qui est attesté par la transcription) : ' + JSON.stringify({
+  let context = meeting ? '\n\nContexte de la réunion planifiée (à distinguer de ce qui est attesté par la transcription) : ' + JSON.stringify({
     objet: meeting.title, débutPrévu: new Date(meeting.starts_at).toISOString(), fuseau: meeting.time_zone, ordreDuJour: meeting.agenda,
   }) : '';
+  if (file.call_id !== null) context += '\n\n' + deps.db.recordingSegments.context(file.call_id) + '\nIntègre les précisions écrites des participants et leurs réponses à @assistant. Les suggestions de l’IA restent à confirmer. Pour chaque action à suivre, préciser le responsable, l’échéance et la prochaine étape uniquement s’ils sont attestés ; sinon indiquer « à confirmer ». Si l’appel est encore en cours, ce compte rendu reste provisoire.';
   const messages: ChatMessage[] = [deriveMessage(kind, text.slice(0, 60000), context)];
   const { text: out, usage } = await askLLM(deps.config, messages, { timeoutMs: 120000, temperature: 0.2, userId: deps.userId });
   deps.db.insertUsage({

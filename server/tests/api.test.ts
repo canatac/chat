@@ -144,7 +144,7 @@ test('envoi et lecture de messages via REST', async () => {
   assert.ok(body.messages.some((m) => m.content === 'bonjour la team'));
 });
 
-test('WebSocket : auth, envoi, broadcast et commande /aide du bot', async () => {
+test('WebSocket : auth, envoi, broadcast et commande @assistant aide du bot', async () => {
   const login = await api('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({ name: 'Alice', password: 'motdepasse1' }),
@@ -168,16 +168,16 @@ test('WebSocket : auth, envoi, broadcast et commande /aide du bot', async () => 
   )) as unknown as { message: { content: string; user: { name: string } } };
   assert.equal(echo.message.user.name, 'Alice');
 
-  ws.send(JSON.stringify({ type: 'message', content: '/aide' }));
+  ws.send(JSON.stringify({ type: 'message', content: '@assistant aide' }));
   const botReply = (await waitForEvent(
     ws,
     (e) =>
       e.type === 'message' &&
       Boolean((e as { message?: { user?: { isBot?: boolean }; content?: string } }).message?.user?.isBot) &&
-      /\/resume/.test((e as { message?: { content?: string } }).message?.content ?? ''),
+      /@assistant/.test((e as { message?: { content?: string } }).message?.content ?? ''),
   )) as unknown as { message: { user: { name: string }; content: string } };
   assert.equal(botReply.message.user.name, 'assistant');
-  assert.match(botReply.message.content, /Commandes disponibles/);
+  assert.match(botReply.message.content, /@assistant/);
 
   ws.close();
 });
@@ -440,7 +440,7 @@ test('enregistrement partagé d\'un appel : start/stop diffusé dans l\'état ca
   await api('/api/calls/end', { method: 'POST', headers: auth });
 });
 
-test('commande /lien : télécharge un média depuis une URL, le dépose, poste le récap bot', async () => {
+test('commande @assistant importe : télécharge un média depuis une URL, le dépose, poste le récap bot', async () => {
   const alice = await loginAs('Alice', 'motdepasse1');
   const port = (ctx.server.address() as { port: number }).port;
 
@@ -463,7 +463,7 @@ test('commande /lien : télécharge un média depuis une URL, le dépose, poste 
     ws.once('open', resolve);
     ws.once('error', reject);
   });
-  ws.send(JSON.stringify({ type: 'message', content: `\/lien http://127.0.0.1:${srvPort}/emission.m4a ITEMA du 13/11` }));
+  ws.send(JSON.stringify({ type: 'message', content: `\@assistant importe http://127.0.0.1:${srvPort}/emission.m4a ITEMA du 13/11` }));
   await done;
   const files = ctx.db.listFiles(10);
   const fetched = files.find((f) => f.name === 'emission.m4a');

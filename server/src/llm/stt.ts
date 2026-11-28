@@ -97,14 +97,17 @@ export function ffmpegAvailable(): boolean {
   }
 }
 
-function runFfmpeg(args: string[], timeoutMs = 900_000): Promise<void> {
+function runFfmpeg(args: string[], timeoutMs = 900_000): Promise<number> {
   return new Promise((resolve, reject) => {
-    const bounded = ['-threads', '1', ...args.slice(0, -1), '-threads', '1', '-fs', String(64 * 1048576), args.at(-1)!];
-    execFile('ffmpeg', bounded, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err) => {
+    const bounded = ['-threads', '1', ...args.slice(0, -1), '-threads', '1', '-progress', 'pipe:1', '-nostats', '-fs', String(64 * 1048576), args.at(-1)!];
+    execFile('ffmpeg', bounded, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
       if (err) { reject(err); return; }
       try {
         if (fs.statSync(args.at(-1)!).size >= 64 * 1048576) reject(new Error('Audio temporaire limité à 64 Mio. Réduire la durée du média.'));
-        else resolve();
+        else {
+          const times = [...String(stdout).matchAll(/^out_time_us=(\d+)$/gm)];
+          resolve(times.length ? Number(times.at(-1)![1]) / 1_000_000 : 0);
+        }
       } catch (error) { reject(error); }
     });
   });
@@ -142,7 +145,8 @@ async function transcribeOneFile(
   const withDuration = cfg.STT_COST_PER_AUDIO_MIN !== undefined;
   const req = buildTranscriptionRequest(stt, filename, mime, withDuration);
   const fd = new FormData();
-  fd.append('file', new Blob([fs.readFileSync(filePath)], { type: mime || 'application/octet-stream' }), filename);
+  if (fs.statSync(filePath).size > 64 * 1048576) throw new Error('Un segment STT ne doit pas dépasser 64 Mio.');
+  fd.append('file', await fs.openAsBlob(filePath, { type: mime || 'application/octet-stream' }), filename);
   fd.append('model', req.model);
   fd.append('response_format', req.responseFormat);
   if (req.language) fd.append('language', req.language);
@@ -177,10 +181,14 @@ async function transcribeOneFile(
 export async function transcribeFile(
   cfg: Config, filePath: string, filename: string, mime: string, onProgress?: SttProgressCb,
 ): Promise<TranscriptionResult> {
-  if (fs.statSync(filePath).size > 50 * 1048576) throw new Error('Média limité à 50 Mio. Scinder l’enregistrement.');
-  const release = cfg.fileResources?.writer(128 * 1048576);
-  try { return await transcribeFileBounded(cfg, filePath, filename, mime, onProgress); }
-  finally { release?.(); }
+  const limit = Math.max(cfg.RECORDING_MAX_MB, cfg.MAX_LINK_FETCH_MB, cfg.MAX_UPLOAD_MB) * 1048576;
+  if (fs.statSync(filePath).size > limit) throw new Error('Média au-delà du plafond configuré.');
+  const task = async () => {
+    const release = cfg.fileResources?.writer(64 * 1048576);
+    try { return await transcribeFileBounded(cfg, filePath, filename, mime, onProgress); }
+    finally { release?.(); }
+  };
+  return cfg.mediaTasks ? cfg.mediaTasks.run(task) : task();
 }
 
 async function transcribeFileBounded(
@@ -192,7 +200,7 @@ async function transcribeFileBounded(
 ): Promise<TranscriptionResult> {
   const stt = toSttConfig(cfg);
   const sizeBytes = fs.statSync(filePath).size;
-  const maxBytes = (cfg.STT_MAX_FILE_MB ?? 24) * 1048576;
+  const maxBytes = Math.min(cfg.STT_MAX_FILE_MB ?? 24, 64) * 1048576;
   if (sizeBytes <= maxBytes) {
     onProgress?.({ phase: 'start', sizeMb: sizeBytes / 1048576 });
     const r = await transcribeOneFile(cfg, stt, filePath, filename, mime, null);
@@ -204,59 +212,39 @@ async function transcribeFileBounded(
       `Fichier trop gros pour le STT (${(sizeBytes / 1048576).toFixed(1)} Mo > ${cfg.STT_MAX_FILE_MB ?? 24} Mo) et ffmpeg indisponible pour le découper`,
     );
   }
-  const tmp = path.join(os.tmpdir(), `stt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.webm`);
-  try {
-    onProgress?.({ phase: 'prepare', sizeMb: sizeBytes / 1048576 });
-    await runFfmpeg(['-y', '-i', filePath, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '32k', tmp]);
-    const tmpSize = fs.statSync(tmp).size;
-    if (tmpSize <= maxBytes) {
-      const r = await transcribeOneFile(cfg, stt, tmp, filename.replace(/\.[^.]+$/i, '') + '.webm', 'audio/webm', null);
-      onProgress?.({ phase: 'done', durationSeconds: r.durationSeconds });
-      return r;
-    }
-    const duration = await ffprobeDurationSeconds(tmp);
-    const chunkSec = Math.max(60, (cfg.STT_CHUNK_MINUTES ?? 10) * 60);
-    const nChunks = Math.max(1, Math.ceil(duration / chunkSec));
-    const parts: string[] = [];
-    let totalDuration = 0;
-    let prompt: string | null = null;
-    for (let i = 0; i < nChunks; i++) {
-      const seg = path.join(os.tmpdir(), `stt-seg-${Date.now()}-${i}.webm`);
-      try {
-        await runFfmpeg([
-          '-y',
-          '-ss',
-          String(Math.floor(i * chunkSec)),
-          '-t',
-          String(Math.ceil(chunkSec)),
-          '-i',
-          tmp,
-          '-vn',
-          '-ac',
-          '1',
-          '-ar',
-          '16000',
-          '-c:a',
-          'libopus',
-          '-b:a',
-          '32k',
-          seg,
-        ]);
-        const r = await transcribeOneFile(cfg, stt, seg, `segment-${i + 1}.webm`, 'audio/webm', prompt);
-        parts.push(r.text.trim());
-        totalDuration += r.durationSeconds ?? 0;
-        prompt = r.text.trim() ? lastWords(r.text, 30) : null;
-        onProgress?.({ phase: 'segment', segment: i + 1, totalSegments: nChunks });
-      } finally {
-        fs.rmSync(seg, { force: true });
+  // Un seul segment temporaire à la fois ; aucun réencodage intégral préalable.
+  // Les WebM MediaRecorder peuvent ne pas annoncer de durée : la progression
+  // ffmpeg permet alors de détecter le dernier segment sans tronquer l'audio.
+  let duration: number | null = null;
+  try { duration = await ffprobeDurationSeconds(filePath); } catch { /* WebM sans durée */ }
+  const chunkSec = Math.max(30, Math.min((cfg.STT_CHUNK_MINUTES ?? 10) * 60, Math.floor(maxBytes / 5000)));
+  const totalSegments = duration ? Math.ceil(duration / chunkSec) : undefined;
+  const parts: string[] = [];
+  let totalDuration = 0;
+  let prompt: string | null = null;
+  onProgress?.({ phase: 'prepare', sizeMb: sizeBytes / 1048576 });
+  for (let i = 0; totalSegments === undefined || i < totalSegments; i++) {
+    const tempRoot = cfg.fileResources?.root ?? os.tmpdir();
+    const seg = path.join(tempRoot, `stt-seg-${Date.now()}-${Math.random().toString(36).slice(2)}.webm`);
+    try {
+      const encodedSeconds = await runFfmpeg(['-v', 'error', '-y', '-ss', String(i * chunkSec), '-i', filePath,
+        '-t', String(chunkSec), '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '32k', '-vbr', 'off', seg]);
+      if (encodedSeconds <= 0) {
+        if (!parts.length) throw new Error('Aucun audio exploitable dans le média.');
+        break;
       }
-    }
-    const text = parts.filter(Boolean).join('\n\n').trim();
-    if (!text) throw new Error('Réponse STT invalide (pas de texte)');
-    const result: TranscriptionResult = { text, durationSeconds: totalDuration > 0 ? totalDuration : null };
-    onProgress?.({ phase: 'done', durationSeconds: result.durationSeconds });
-    return result;
-  } finally {
-    fs.rmSync(tmp, { force: true });
+      if (fs.statSync(seg).size > maxBytes) throw new Error('Segment STT trop volumineux ; réduire STT_CHUNK_MINUTES.');
+      const result = await transcribeOneFile(cfg, stt, seg, `segment-${i + 1}.webm`, 'audio/webm', prompt);
+      parts.push(result.text.trim());
+      totalDuration += result.durationSeconds ?? encodedSeconds;
+      prompt = result.text.trim() ? lastWords(result.text, 30) : null;
+      onProgress?.({ phase: 'segment', segment: i + 1, totalSegments });
+      if (totalSegments === undefined && encodedSeconds < chunkSec - 1) break;
+    } finally { fs.rmSync(seg, { force: true }); }
   }
+  const text = parts.filter(Boolean).join('\n\n').trim();
+  if (!text) throw new Error('Réponse STT invalide (pas de texte)');
+  const result = { text, durationSeconds: totalDuration || duration };
+  onProgress?.({ phase: 'done', durationSeconds: result.durationSeconds });
+  return result;
 }

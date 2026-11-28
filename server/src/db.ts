@@ -6,6 +6,7 @@ import { MessageReceipts } from './message-receipts.js';
 import { SecurityStore } from './security/security-store.js';
 import type { Mention, MentionKind } from './mentions.js';
 import type { DocumentIssue } from './documents/issues.js';
+import { RecordingStore } from './recordings/store.js';
 
 export interface UserRow {
   id: number;
@@ -152,6 +153,7 @@ export class DB {
   readonly agenda: AgendaStore;
   readonly receipts: MessageReceipts;
   readonly security: SecurityStore;
+  readonly recordingSegments: RecordingStore;
 
   constructor(dataDir: string, newBotId: number | null = null) {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -303,6 +305,7 @@ export class DB {
     this.agenda = new AgendaStore(this.db);
     this.receipts = new MessageReceipts(this.db);
     this.security = new SecurityStore(this.db);
+    this.recordingSegments = new RecordingStore(this.db);
   }
 
   createUser(name: string, passHash: string): UserRow {
@@ -787,6 +790,7 @@ export class DB {
 
   deleteFile(id: number): void {
     this.db.prepare('DELETE FROM doc_chunks WHERE file_id = ?').run(id);
+    this.recordingSegments.removeFile(id);
     this.db.prepare('UPDATE recordings SET file_id = NULL WHERE file_id = ?').run(id);
     this.db.prepare('DELETE FROM files WHERE id = ?').run(id);
   }

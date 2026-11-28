@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ChatMessage } from './llm/providers.js';
 import type { FileResources } from './documents/resources.js';
 import type { DocumentQueue } from './documents/queue.js';
+import type { MediaTasks } from './recordings/media-tasks.js';
 
 const envSchema = z.object({
   HOST: z.string().optional(),
@@ -32,7 +33,7 @@ const envSchema = z.object({
   STT_API_KEY: z.string().optional(),
   STT_MODEL: z.string().default('whisper-1'),
   STT_LANGUAGE: z.string().optional(),
-  RECORDING_MAX_MB: z.coerce.number().int().min(1).max(5000).transform((n) => Math.min(n, 50)).default(50),
+  RECORDING_MAX_MB: z.coerce.number().int().min(1).max(5000).default(1024),
   STT_COST_PER_AUDIO_MIN: z.coerce.number().min(0).optional(),
   STT_MAX_FILE_MB: z.coerce.number().min(1).max(5000).default(24),
   STT_CHUNK_MINUTES: z.coerce.number().int().min(1).max(180).default(10),
@@ -48,6 +49,7 @@ export type Config = z.infer<typeof envSchema> & {
   reviewAI?: (messages: ChatMessage[], userId?: number) => Promise<ChatMessage[]>;
   fileResources?: FileResources;
   documents?: DocumentQueue;
+  mediaTasks?: MediaTasks;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
