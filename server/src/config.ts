@@ -4,6 +4,7 @@ import type { ChatMessage } from './llm/providers.js';
 import type { FileResources } from './documents/resources.js';
 import type { DocumentQueue } from './documents/queue.js';
 import type { MediaTasks } from './recordings/media-tasks.js';
+import type { MiniAppGeneration, MiniAppStore } from './miniapps/store.js';
 
 const envSchema = z.object({
   HOST: z.string().optional(),
@@ -25,6 +26,8 @@ const envSchema = z.object({
   MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(500).transform((n) => Math.min(n, 10)).default(10),
   FILE_STORAGE_MAX_MB: z.coerce.number().int().min(100).max(102400).default(2048),
   FILE_STORAGE_MIN_FREE_MB: z.coerce.number().int().min(0).max(10240).default(512),
+  MINIAPP_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
+  MINIAPP_TIME_ZONE: z.string().refine((value) => { try { new Intl.DateTimeFormat('fr', { timeZone: value }); return true; } catch { return false; } }, 'Fuseau invalide').default('Europe/Paris'),
   TIKA_URL: z.string().url().default('http://127.0.0.1:9998'),
   RAG_TOP_K: z.coerce.number().int().min(1).max(20).default(5),
   RAG_CHUNK_SIZE: z.coerce.number().int().min(200).max(4000).default(1200),
@@ -50,6 +53,7 @@ export type Config = z.infer<typeof envSchema> & {
   fileResources?: FileResources;
   documents?: DocumentQueue;
   mediaTasks?: MediaTasks;
+  miniApps?: { store: MiniAppStore; generation: MiniAppGeneration };
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

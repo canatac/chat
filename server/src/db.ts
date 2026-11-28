@@ -7,6 +7,7 @@ import { SecurityStore } from './security/security-store.js';
 import type { Mention, MentionKind } from './mentions.js';
 import type { DocumentIssue } from './documents/issues.js';
 import { RecordingStore } from './recordings/store.js';
+import { MiniAppStore } from './miniapps/store.js';
 
 export interface UserRow {
   id: number;
@@ -154,6 +155,7 @@ export class DB {
   readonly receipts: MessageReceipts;
   readonly security: SecurityStore;
   readonly recordingSegments: RecordingStore;
+  readonly miniApps: MiniAppStore;
 
   constructor(dataDir: string, newBotId: number | null = null) {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -306,6 +308,7 @@ export class DB {
     this.receipts = new MessageReceipts(this.db);
     this.security = new SecurityStore(this.db);
     this.recordingSegments = new RecordingStore(this.db);
+    this.miniApps = new MiniAppStore(this.db);
   }
 
   createUser(name: string, passHash: string): UserRow {

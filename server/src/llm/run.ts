@@ -9,6 +9,8 @@ import { costUsd, type Usage } from './pricing.js';
 import type { ChatMessage } from './providers.js';
 import { DOCUMENT_LIMITS, DocumentError } from '../documents/limits.js';
 import { SecurityBlocked } from '../security/ai-guard.js';
+import { MiniAppError } from '../miniapps/schema.js';
+import { wantsMiniApp } from '../miniapps/generate.js';
 
 export interface CommandDeps {
   db: DB;
@@ -17,6 +19,7 @@ export interface CommandDeps {
   userId: number;
   postBot: (content: string) => void;
   onResponseActivity?: (active: boolean) => void;
+  createMiniApp?: (prompt: string, documents: string) => Promise<void>;
 }
 
 export async function handleCommand(
@@ -65,6 +68,7 @@ export async function handleCommand(
         if (chars > DOCUMENT_LIMITS.textChars) throw new DocumentError(413, 'Les documents sélectionnés dépassent 200 000 caractères. Réduire la sélection ou scinder les fichiers.');
         documents.push(document);
       }
+      if (deps.createMiniApp && wantsMiniApp(cmd.arg)) { await deps.createMiniApp(cmd.arg, documents.join('\n\n')); return; }
       const messages: ChatMessage[] = [
         { role: 'system', content: buildSystemPrompt() },
         buildDocumentUserMessage(cmd, documents.join('\n\n')),
@@ -74,6 +78,7 @@ export async function handleCommand(
       deps.postBot(text);
       return;
     }
+    if (deps.createMiniApp && wantsMiniApp(cmd.arg)) { await deps.createMiniApp(cmd.arg, ''); return; }
     const rows = deps.db.listMessagesJoined(deps.config.LLM_CONTEXT_MESSAGES, msg.id).reverse();
     const context = formatContext(rows);
     let docs = '';
@@ -94,7 +99,8 @@ export async function handleCommand(
       deps.postBot(`Extraction du document — ${err.issue.title}\n\n${message}\n\nAction : ${err.issue.action}\n\nLe contrôle LinGuard n’a pas pu être effectué. Aucun contenu n’a été envoyé au fournisseur IA pour cette demande.`);
     } else if (err instanceof SecurityBlocked) {
       deps.postBot(`Contrôle LinGuard — envoi à l’IA interrompu\n\n${message}`);
-    } else deps.postBot(`Erreur lors de l'appel au LLM : ${message}`);
+    } else if (err instanceof MiniAppError) deps.postBot(`Mini-app — ${message}`);
+    else deps.postBot(`Erreur lors de l'appel au LLM : ${message}`);
   } finally {
     deps.onResponseActivity?.(false);
   }

@@ -30,6 +30,10 @@ import { mountSecurity } from './security/routes.js';
 import { MediaTasks } from './recordings/media-tasks.js';
 import { RecordingSegments, RECORDING_SEGMENT_BYTES } from './recordings/segments.js';
 import { CallAssistant } from './recordings/assistant.js';
+import { MiniAppGeneration, type MiniAppRow, type MiniAppSummary } from './miniapps/store.js';
+import { generateMiniApp } from './miniapps/generate.js';
+import { mountMiniApps } from './miniapps/routes.js';
+import { formatContext } from './llm/commands.js';
 
 export interface PublicUser {
   id: number;
@@ -75,6 +79,7 @@ export interface SerializedMessage {
   user: PublicUser;
   files: PublicFile[];
   mentions: Mention[];
+  apps: MiniAppSummary[];
 }
 
 export function toPublicUser(u: UserRow): PublicUser {
@@ -95,10 +100,11 @@ export function toPublicFile(f: FileRow): PublicFile {
   };
 }
 
-export function serializeMessage(db: DB, row: MessageRow): SerializedMessage {
+export function serializeMessage(db: DB, row: MessageRow, apps: MiniAppSummary[] = []): SerializedMessage {
   const user = db.getUserById(row.user_id) as UserRow;
   return {
     id: row.id,
+    apps,
     content: row.content,
     createdAt: new Date(row.created_at).toISOString(),
     user: toPublicUser(user),
@@ -156,6 +162,19 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   db.agenda.endInterruptedCalls();
 
   const app = express.Router();
+  function serializeRoomMessage(db: DB, row: MessageRow): SerializedMessage {
+    return serializeMessage(db, row, config.miniApps?.store.forMessage(roomId, row.id) ?? []);
+  }
+  function miniAppsChanged(id: string): void {
+    broadcast({ type: 'miniAppsChanged', appId: id });
+  }
+  function publishMiniApp(app: MiniAppRow): void {
+    const row = db.insertMessage(db.getBot().id, `🧩 ${app.title}\nMini-app temporaire du salon, disponible jusqu’au ${new Date(app.expires_at).toLocaleString('fr-FR', { timeZone: config.MINIAPP_TIME_ZONE })}. Ouvrez la carte pour l’utiliser et partager son lien.`);
+    config.miniApps!.store.attachMessage(roomId, app.id, row.id);
+    broadcast({ type: 'message', message: serializeRoomMessage(db, row) });
+    miniAppsChanged(app.id);
+  }
+
   const clients = new Set<WebSocket>();
 
   const online = new Map<number, Set<WebSocket>>();
@@ -281,7 +300,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
 
   function postBotMessage(text: string): void {
     const botRow = db.insertMessage(db.getBot().id, text);
-    broadcast({ type: 'message', message: serializeMessage(db, botRow) });
+    broadcast({ type: 'message', message: serializeRoomMessage(db, botRow) });
   }
 
   function toPublicFolder(r: FolderRow): PublicFolder {
@@ -328,7 +347,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   }
 
   function publishUserMessage({ row, notifications }: ReturnType<typeof saveUserMessage>): SerializedMessage {
-    const msg = serializeMessage(db, row);
+    const msg = serializeRoomMessage(db, row);
     broadcast({ type: 'message', message: msg });
     if (notifications.length) {
       const preview = messagePreview(msg.content);
@@ -351,6 +370,12 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
           uploadsDir,
           userId: msg.user.id,
           postBot: postBotMessage,
+          createMiniApp: async (prompt, documents) => {
+            const context = formatContext(db.listMessagesJoined(12, msg.id).reverse());
+            const result = await generateMiniApp({ db, config, roomId, userId: msg.user.id }, prompt, context, documents);
+            if ('question' in result) postBotMessage(result.question + '\n\nComplète la demande « @assistant Crée… » avec ces précisions pour lancer la création.');
+            else publishMiniApp(result.app);
+          },
           onResponseActivity: assistantActivity,
         },
         { id: msg.id, content: msg.content },
@@ -481,6 +506,10 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     });
   });
 
+  mountMiniApps(app, { db, config, roomId, publish: publishMiniApp, changed: miniAppsChanged, announce: postBotMessage, members: () => directory.listMembers(roomId), track: (task) => {
+    const pending = task.then(() => {}); commandTasks.add(pending); void pending.finally(() => commandTasks.delete(pending)).catch(() => {});
+  } });
+
   mountAgenda(app, {
     db, config, directory, roomId,
     activeMeeting: () => activeCall?.row.meeting_id ?? null,
@@ -600,7 +629,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       return;
     }
     const rows = db.listMessages(parsed.data.limit, parsed.data.before);
-    res.json({ messages: rows.reverse().map((r) => serializeMessage(db, r)) });
+    res.json({ messages: rows.reverse().map((r) => serializeRoomMessage(db, r)) });
   });
 
   const receiptQuery = z.object({
@@ -651,7 +680,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     const older = db.listMessages(side + 1, row.id);
     const newer = db.listMessagesAfter(side + 1, row.id);
     const messages = [...older.slice(0, side).reverse(), row, ...newer.slice(0, side)];
-    res.json({ messages: messages.map((item) => serializeMessage(db, item)), hasMore: older.length > side, hasNewer: newer.length > side });
+    res.json({ messages: messages.map((item) => serializeRoomMessage(db, item)), hasMore: older.length > side, hasNewer: newer.length > side });
   });
 
   const postSchema = z.object({
@@ -1325,7 +1354,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
         db.setRecordingFile(recording.id, row.id);
         return row;
       });
-      broadcast({ type: 'message', message: serializeMessage(db, db.getMessageById(file.message_id!)!) });
+      broadcast({ type: 'message', message: serializeRoomMessage(db, db.getMessageById(file.message_id!)!) });
       docsChanged();
       trackTask((async () => {
         await recordingSegments.transcribe(recording, true);
@@ -1426,7 +1455,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
         const messageRow = file?.message_id ? db.getMessageById(file.message_id) : undefined;
         res.status(200).json({
           file: file ? toPublicFile(file) : null,
-          message: messageRow ? serializeMessage(db, messageRow) : null,
+          message: messageRow ? serializeRoomMessage(db, messageRow) : null,
           duplicate: true,
           transcriptPending: false,
         });
@@ -1452,7 +1481,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     config.documents!.enqueue(db, fileRow.id);
     logDocEvent(req.user?.id ?? -1, { fileId: fileRow.id, folderId: fileRow.folder_id ?? null, action: 'file_created', detail: `enregistrement d'appel « ${displayName} » déposé` });
     docsChanged();
-    const message = serializeMessage(db, messageRow);
+    const message = serializeRoomMessage(db, messageRow);
     broadcast({ type: 'message', message });
 
     void transcribeAndStore(fileRow, displayName, uploaded.mimetype, req.user?.id ?? -1);
@@ -1586,7 +1615,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       } else if (msg.data.type === 'history') {
         const limit = Math.min(Math.max(Math.trunc(msg.data.limit ?? 50), 1), 200);
         const rows = db.listMessages(limit, typeof msg.data.before === 'number' ? msg.data.before : undefined);
-        ws.send(JSON.stringify({ type: 'history', messages: rows.reverse().map((r) => serializeMessage(db, r)) }));
+        ws.send(JSON.stringify({ type: 'history', messages: rows.reverse().map((r) => serializeRoomMessage(db, r)) }));
       } else if (msg.data.type === 'signal' && typeof msg.data.to === 'number') {
         if (
           (msg.data.callId !== undefined || activeCall?.row.meeting_id != null) &&
@@ -1676,7 +1705,10 @@ export function createServer(config: Config, dataDir: string, analyzer?: Analyze
   const db = new DB(dataDir);
   const resources = new FileResources(dataDir, config.FILE_STORAGE_MAX_MB * MiB, config.FILE_STORAGE_MIN_FREE_MB * MiB);
   const documents = new DocumentQueue(config.TIKA_URL, config.RAG_CHUNK_SIZE, resources);
-  config = { ...config, fileResources: resources, documents, mediaTasks: new MediaTasks() };
+  config = { ...config, fileResources: resources, documents, mediaTasks: new MediaTasks(), miniApps: { store: db.miniApps, generation: new MiniAppGeneration() } };
+  db.miniApps.expire();
+  const miniAppsCleanup = setInterval(() => db.miniApps.expire(), 60_000);
+  miniAppsCleanup.unref();
   const directory = new RoomDirectory(dataDir, db, config.ADMIN_NAMES, config.SUPERADMIN_NAMES);
   directory.bootstrapSuperadmin(hashPassword, config.SUPERADMIN_PASSWORD ?? '');
   const runtimes = new Map<number, ReturnType<typeof createRoomRuntime>>();
@@ -1776,6 +1808,7 @@ export function createServer(config: Config, dataDir: string, analyzer?: Analyze
     server,
     onlineUserIds: () => runtimes.get(LEGACY_ROOM_ID)?.onlineUserIds() ?? [],
     close: async () => {
+      clearInterval(miniAppsCleanup);
       await documents.close();
       await Promise.all([...runtimes.values()].map((runtime) => runtime.guard.close()));
       await Promise.all([...runtimes.values()].map((runtime) => runtime.commandsDone()));
