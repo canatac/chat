@@ -7,6 +7,7 @@ import { api, selectedRoom } from './api';
 import AdminDialog from './components/AdminDialog';
 import AgendaDrawer from './components/AgendaDrawer';
 import CallDialog from './components/CallDialog';
+import CallChatPanel from './components/CallChatPanel';
 import ChatComposer from './components/ChatComposer';
 import ChatHeader, { type ConnectionStatus } from './components/ChatHeader';
 import DocDrawer from './components/DocDrawer';
@@ -646,6 +647,8 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
         agendaRevision={agendaRevision}
         onRead={setDocument}
         onCallChange={setCall}
+        chat={(visible, retract) => <CallChatPanel visible={visible} messages={messages} users={users} user={user} socket={socket}
+          typing={typing} assistantResponding={activity.assistantResponding} onPublished={publish} onTyping={reportTyping} onClose={retract} />}
       />
       {document && <MeetingDocumentDialog key={document.id} file={document} onClose={() => setDocument(undefined)} />}
     </Box>

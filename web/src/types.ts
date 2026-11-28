@@ -219,6 +219,7 @@ export interface CallInfo {
   participants: CallParticipant[];
   active: boolean;
   recording: CallRecording | null;
+  assistantEnabled?: boolean;
 }
 
 export type MeetingResponse = 'pending' | 'accepted' | 'tentative' | 'declined';

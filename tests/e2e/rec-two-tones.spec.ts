@@ -98,6 +98,30 @@ test('deux voix dans un seul fichier (440 Hz + 880 Hz), REC lancé par A arrêt�
   await pageB.locator('button:has(svg[data-testid="PhoneIcon"])').first().click();
   await pageB.getByRole('button', { name: "Rejoindre l'appel" }).click();
 
+  const discussion = pageA.getByRole('complementary', { name: 'Chat pendant l’appel' });
+  await expect(discussion).toBeVisible();
+  await discussion.getByRole('button', { name: 'Rétracter le chat' }).click();
+  await expect(discussion).toBeHidden();
+  await pageA.getByRole('button', { name: 'Afficher le chat' }).click();
+  await expect(discussion).toBeVisible();
+  await pageA.evaluate(() => {
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const canvas = document.createElement('canvas'); canvas.width = 1280; canvas.height = 720;
+      const ctx = canvas.getContext('2d')!; ctx.fillStyle = '#139a8d'; ctx.fillRect(0, 0, 1280, 720);
+      return canvas.captureStream(5);
+    };
+  });
+  await pageA.getByRole('button', { name: 'Partager mon écran', exact: true }).click();
+  await pageA.getByRole('button', { name: 'Agrandir Votre écran partagé', exact: true }).click();
+  await pageA.getByRole('button', { name: 'Zoomer Votre écran partagé', exact: true }).click();
+  await expect(pageA.getByText('125 %', { exact: true })).toBeVisible();
+  await pageA.getByRole('button', { name: 'Ajuster Votre écran partagé', exact: true }).click();
+  await expect(pageA.getByText('100 %', { exact: true })).toBeVisible();
+  await pageA.getByRole('button', { name: 'Plein écran', exact: true }).click();
+  await expect(discussion).toBeVisible();
+  await pageA.getByRole('button', { name: 'Quitter le plein écran', exact: true }).click();
+  await pageA.getByRole('button', { name: 'Retour à la mosaïque' }).click();
+
   await pageA.getByRole('button', { name: /Enregistrer l/i }).click();
   await pageA.getByText(/REC —/).waitFor();
   await pageB.getByText(/REC —/).waitFor();

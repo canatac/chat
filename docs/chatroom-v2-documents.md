@@ -6,7 +6,7 @@ Le texte et les propriétés documentaires restent dans le SQLite du salon. Seul
 
 L’explorateur affiche l’extraction en attente, en cours, disponible ou bloquée. « Texte disponible » signifie que l’extraction a abouti ; le contrôle LinGuard intervient lors de l’envoi à l’IA. Une extraction interrompue, chiffrée, vide, trop longue ou signalée comme partielle ne fournit aucun extrait au RAG. Le motif et le bouton **Réessayer l’analyse** se trouvent dans les détails du fichier.
 
-Dans le chat, joindre un fichier puis choisir **Résumer le fichier**, **Analyser / questionner**, ou une commande `/ask`, `/resume` ou `/solve` du menu IA. Cliquer sur **Envoyer** : le serveur attend la fin de l’extraction et utilise le contenu du fichier ciblé, même si la question ne partage aucun mot avec celui-ci. Les actions **Résumer** et **Analyser / questionner** d’un fichier déjà publié permettent de le sélectionner sans nouveau téléversement. Le statut de l’extraction est visible dans le message. Si elle échoue, la demande IA est arrêtée avec son motif. Sans fichier sélectionné, `/resume` résume la conversation comme auparavant.
+Dans le chat, joindre un fichier puis choisir **Résumer le fichier**, **Analyser / questionner**, ou une commande `@assistant`, `@assistant Résume` ou `@assistant Propose des solutions` du menu IA. Cliquer sur **Envoyer** : le serveur attend la fin de l’extraction et utilise le contenu du fichier ciblé, même si la question ne partage aucun mot avec celui-ci. Les actions **Résumer** et **Analyser / questionner** d’un fichier déjà publié permettent de le sélectionner sans nouveau téléversement. Le statut de l’extraction est visible dans le message. Si elle échoue, la demande IA est arrêtée avec son motif. Sans fichier sélectionné, `@assistant Résume` résume la conversation comme auparavant.
 
 Un échec précise désormais sa cause et l’action conseillée : service injoignable, réponse invalide, délai, document illisible/chiffré ou limite atteinte. **Vérifier le service** permet de contrôler sa connexion depuis la chatroom ; une connexion réussie ne garantit pas l’extraction ni l’OCR. Les erreurs d’extraction indiquent que le contrôle LinGuard reste à effectuer. Les anciennes erreurs ambiguës sont précisées lors de leur prochaine relance.
 
@@ -24,7 +24,8 @@ Un échec précise désormais sa cause et l’action conseillée : service injoi
 | Nouveaux travaux en attente | 16 ; au-delà le fichier est conservé avec un état bloqué et peut être relancé |
 | Dépôts, téléchargements et traitements média | Deux opérations d’écriture au maximum pour le serveur entier |
 | Dépôt HTTP | 60 s ; un fichier, 12 champs, 16 Kio par champ |
-| Enregistrement / téléchargement distant | 50 Mio maximum, réception sur disque en flux |
+| Enregistrement d’appel | 1 Gio par défaut, segments audio envoyés progressivement ; quota global conservé |
+| Téléchargement distant | 50 Mio maximum, réception sur disque en flux |
 | Données du backend | 2 Gio par défaut pour tous les salons, fichiers générés et bases SQLite compris |
 | Réserve de disque | Arrêt des nouvelles écritures sous 512 Mio libres, réservations en cours comprises |
 | Tika + ses processus + ses temporaires | 2 Gio de RAM, 1 CPU, 128 processus, swap désactivé pour ce conteneur |
@@ -36,7 +37,7 @@ Un échec précise désormais sa cause et l’action conseillée : service injoi
 
 Ces budgets laissent environ 4 Gio à Linux, LinGuard, Caddy et aux autres services. Ce sont des plafonds d’usage, pas des allocations permanentes. La taille des images Docker et les journaux des autres services ne font pas partie du quota applicatif. Les métadonnées d’activité et la base de messages peuvent continuer à croître ; le quota de données est un contrôle d’admission des écritures de fichiers et de l’index documentaire, pas un quota de volume au niveau du système de fichiers.
 
-Les anciennes valeurs `MAX_UPLOAD_MB=25`, `RECORDING_MAX_MB=200` et `MAX_LINK_FETCH_MB=500` sont automatiquement plafonnées à 10/50/50. Les diminuer dans le `.env` est possible. Modifier les plafonds documentaires supérieurs nécessite de revoir ensemble le client et `deploy/tika-config.json`.
+Les documents et liens restent plafonnés à 10/50 Mio. Les enregistrements respectent désormais `RECORDING_MAX_MB`, sans plafonnement caché à 50 Mio. Les diminuer dans le `.env` est possible. Modifier les plafonds documentaires supérieurs nécessite de revoir ensemble le client et `deploy/tika-config.json`.
 
 ## Mise à jour d’une installation existante
 
@@ -55,7 +56,7 @@ Conserver le `.env` existant. Les nouveaux réglages ont des valeurs par défaut
 
 ```dotenv
 MAX_UPLOAD_MB=10
-RECORDING_MAX_MB=50
+RECORDING_MAX_MB=1024
 MAX_LINK_FETCH_MB=50
 FILE_STORAGE_MAX_MB=2048
 FILE_STORAGE_MIN_FREE_MB=512
@@ -77,7 +78,7 @@ docker stats --no-stream
 
 La publication `127.0.0.1:9998->9998/tcp` doit apparaître sur **tika-access**. La ligne Tika peut afficher seulement `9998/tcp` : c’est attendu. Attendre le démarrage de Tika (plusieurs secondes), puis la réponse `Apache Tika 4.2.0`. Le message `[fork] ... socket timeout while waiting for task, shutting down` après une minute sans document correspond à l’arrêt du processus d’extraction inactif, relancé automatiquement à la prochaine extraction ; ce n’est pas l’arrêt du serveur HTTP. Voir [CHAT-DOC-005](tickets/CHAT-DOC-005.md) pour corriger une installation V2 déjà déployée.
 
-Dans l’application, déposer un PDF scanné, attendre **Texte disponible**, puis poser une question avec `/ask`. Avec une adresse personnelle détectable dans le document, vérifier que LinGuard bloque l’envoi ou propose le masquage suivant la politique du salon. Un scan de mauvaise qualité peut être mal reconnu : l’OCR n’offre pas de garantie d’exhaustivité de détection.
+Dans l’application, déposer un PDF scanné, attendre **Texte disponible**, puis poser une question avec `@assistant`. Avec une adresse personnelle détectable dans le document, vérifier que LinGuard bloque l’envoi ou propose le masquage suivant la politique du salon. Un scan de mauvaise qualité peut être mal reconnu : l’OCR n’offre pas de garantie d’exhaustivité de détection.
 
 ## Installation avec docker run
 

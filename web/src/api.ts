@@ -258,6 +258,12 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(recordingId ? { recordingId } : {}),
       }),
+    assistant: (callId: number, enabled: boolean) => req<{ call: CallInfo }>(`/api/calls/${callId}/assistant`, { method: 'POST', body: JSON.stringify({ enabled }) }),
+    recordingSegment: (callId: number, id: string, index: number, blob: Blob) => req<{ segments: number; bytes: number; transcribed: number }>(
+      `/api/calls/${callId}/recording/${id}/segments/${index}`, { method: 'PUT', body: blob, headers: { 'Content-Type': blob.type || 'audio/webm' }, signal: AbortSignal.timeout(120_000) }),
+    recordingStatus: (callId: number, id: string) => req<{ segments: number; transcribed: number; fileId: number | null }>(`/api/calls/${callId}/recording/${id}`),
+    recordingComplete: (callId: number, id: string, segments: number) => req<{ file: FileItem; transcriptPending: boolean; duplicate?: boolean }>(
+      `/api/calls/${callId}/recording/${id}/complete`, { method: 'POST', body: JSON.stringify({ segments }), signal: AbortSignal.timeout(900_000) }),
   },
   uploadRecording: async (callId: number, blob: Blob, filename: string, recordingId?: string) => {
     const fd = new FormData();

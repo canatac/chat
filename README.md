@@ -1,3 +1,5 @@
+**Appels et assistant :** voir le [guide de mise à jour](docs/chatroom-appels-assistant.md) pour les enregistrements longs, le plein écran, le chat latéral et les mentions `@assistant`. Les anciennes commandes IA avec `/` sont retirées.
+
 # Chat d'équipe
 
 **V2 documentaire :** extraction locale Tika + Tesseract, états d’analyse et quotas communs aux salons, adaptés à 2 CPU / 8 Go. Voir le [guide de mise à jour](docs/chatroom-v2-documents.md).
@@ -32,7 +34,7 @@ choix pour faire des comptes-rendus de réunion ou proposer des solutions aux pr
 
 **Télécharger et résumer un média distant (émission radio, podcast…)**
 - Colle simplement le lien dans la chat (ex. un `.m4a` de 1 h) → il est téléchargé automatiquement, ou
-  utilise la commande **`/lien <url> [titre]`**. Le bot poste un récap : média original déposé,
+  utilise la commande **`@assistant importe <url> [titre]`**. Le bot poste un récap : média original déposé,
   transcription (STT), copie **webm/opus** (archivage léger, via ffmpeg), et **compte-rendu** généré par le LLM.
 - Garde-fous : `LINK_FETCH_ALLOWED_DOMAINS` (liste blanche de domaines, `*.` supporté), IP privées/localhost
   bloquées (anti-SSRF), plafond `MAX_LINK_FETCH_MB` (50 Mio par défaut).
@@ -58,7 +60,7 @@ choix pour faire des comptes-rendus de réunion ou proposer des solutions aux pr
 1. REC pendant l'appel, second clic pour arrêter (n'importe qui peut arrêter) : l'audio est envoyé au serveur, posté dans la chat
    et déposé dans l'espace documentaire (lié à l'appel).
 2. Si le STT est configuré, la **transcription brute** est déposée automatiquement dans l'espace
-   documentaire (et indexée par le RAG : interrogeable avec `/ask`).
+   documentaire (et indexée par le RAG : interrogeable avec `@assistant`).
 3. Sur la ligne de la transcription dans l'espace documentaire : icônes **Résumé** et
    **Compte-rendu** → génèrent un fichier `.md` déposé à son tour (coût tracé dans le dashboard admin).
 4. Relire : bouton **télécharger** sur n'importe quel fichier de l'espace documentaire.
@@ -77,11 +79,11 @@ choix pour faire des comptes-rendus de réunion ou proposer des solutions aux pr
 - Les administrateurs peuvent inviter un nouveau contact par e-mail depuis cette fenêtre. Copie et transmets le lien à usage unique. Quand la personne rejoint le salon, elle est ajoutée aux réunions auxquelles le lien était rattaché. Elle peut y répondre depuis **Agenda → Invitations**.
 - Dans **Membres**, recherche un contact par alias. **Gérer les contacts** ouvre l’administration pour modifier l’alias, l’e-mail ou l’avatar, renouveler ou révoquer une invitation et retirer un membre du salon. Renouveler un lien invalide l’ancien lien et conserve ses réunions associées.
 
-L’assistant de l’agenda utilise le `LLM_MODEL` du salon. Dans le chat, `/agenda` ouvre le panneau et `/agenda <demande>` y affiche la réponse en privé.
+L’assistant de l’agenda utilise le `LLM_MODEL` du salon. Dans le chat, `panneau Agenda` ouvre le panneau et `panneau Agenda <demande>` y affiche la réponse en privé.
 
-- `/agenda Planifie une revue avec Camille demain à 14 h pendant 45 minutes. Ordre du jour : démo et décisions.` ouvre un brouillon à valider.
-- `/agenda Combien de réunions ai-je eues avec Camille ce mois-ci ?` compte les réunions réellement tenues avec cette personne.
-- `/agenda Ai-je un compte rendu pour la réunion du 16 novembre 2026 ?` indique les comptes rendus disponibles et permet d’ouvrir les réunions correspondantes.
+- `panneau Agenda Planifie une revue avec Camille demain à 14 h pendant 45 minutes. Ordre du jour : démo et décisions.` ouvre un brouillon à valider.
+- `panneau Agenda Combien de réunions ai-je eues avec Camille ce mois-ci ?` compte les réunions réellement tenues avec cette personne.
+- `panneau Agenda Ai-je un compte rendu pour la réunion du 16 novembre 2026 ?` indique les comptes rendus disponibles et permet d’ouvrir les réunions correspondantes.
 
 ## Fonctionnalités
 
@@ -93,8 +95,8 @@ L’assistant de l’agenda utilise le `LLM_MODEL` du salon. Dans le chat, `/age
 - **Fichiers** : pièce jointe à n'importe quel message (bouton trombone) + **espace documentaire façon explorateur**
   (dossiers/sous-dossiers, renommer, déplacer, supprimer, métadonnées, journal de modifications, recherche).
   Les fichiers texte/PDF sont indexés automatiquement, les fichiers audio transcrits (STT)
-- **/lien** : médias distants (émissions radio…) téléchargés, transcrits, CR auto, copie webm
-- **RAG** : `/ask` et `/solve` fouillent les documents déposés et citent leurs sources
+- **@assistant importe** : médias distants (émissions radio…) téléchargés, transcrits, CR auto, copie webm
+- **RAG** : `@assistant` et `@assistant Propose des solutions` fouillent les documents déposés et citent leurs sources
 - **Statistiques du salon** (admin et superadmin) : volume de tokens
   (entrée/sortie/total), **estimation du coût** en USD, activité par jour/commande/modèle, volumétrie
   messages/membres/documents/appels
@@ -109,12 +111,12 @@ L’assistant de l’agenda utilise le `LLM_MODEL` du salon. Dans le chat, `/age
 
 | Commande | Effet |
 | --- | --- |
-| `/resume [n]` | Compte-rendu des `n` derniers messages (50 par défaut) : thèmes, décisions, actions à suivre, questions ouvertes |
-| `/solve <problème>` | 2 à 4 pistes de solution concrètes pour un problème soulevé dans la chatroom |
-| `/ask <question>` | Réponse à une question, en s'appuyant sur la chatroom **et les documents déposés (RAG)** |
-| `/lien <url> [titre]` | Télécharge le média, le transcrit (STT), génère un CR, archive une copie webm (ffmpeg) |
-| `/agenda [demande]` | Ouvre l’agenda, prépare un brouillon ou affiche une recherche dans le salon |
-| `/aide` | Liste des commandes |
+| `@assistant Résume [n]` | Compte-rendu des `n` derniers messages (50 par défaut) : thèmes, décisions, actions à suivre, questions ouvertes |
+| `@assistant Propose des solutions <problème>` | 2 à 4 pistes de solution concrètes pour un problème soulevé dans la chatroom |
+| `@assistant <question>` | Réponse à une question, en s'appuyant sur la chatroom **et les documents déposés (RAG)** |
+| `@assistant importe <url> [titre]` | Télécharge le média, le transcrit (STT), génère un CR, archive une copie webm (ffmpeg) |
+| `panneau Agenda [demande]` | Ouvre l’agenda, prépare un brouillon ou affiche une recherche dans le salon |
+| `@assistant aide` | Liste des commandes |
 
 ## Stack
 
@@ -212,7 +214,7 @@ docker compose logs wireguard
   pas de média (son/image) même si la session démarre. `coturn` est déployé par `docker-compose`
   (ports UDP 3478 + 49160-49200 à ouvrir dans le security group Scaleway).
 - L'enregistrement se fait **côté navigateur** (mix micro local + flux distants via MediaRecorder, webm ou
-  m4a selon le navigateur) puis envoyé au serveur à l'arrêt : pas de serveur d'enregistrement lourd.
+  m4a selon le navigateur) et envoyé progressivement au serveur par segments autonomes d’environ une minute : pas de serveur d'enregistrement lourd.
   Un seul enregistrement à la fois, piloté par tous les participants. **Garder l'onglet ouvert pendant l'enregistrement.**
 - Transcription via un provider **OpenAI-compatible** (`/audio/transcriptions`) — **m4a/mp3/webm acceptés
   directement, pas besoin de convertir en webm pour transcrire** :
@@ -238,7 +240,7 @@ STT_COST_PER_AUDIO_MIN=0.0032   # ~0,003 €/min converti ; active le suivi du c
 `STT_COST_PER_AUDIO_MIN` demande `response_format=verbose_json` à l'API pour récupérer la durée audio et
 valoriser chaque transcription dans `llm_usage` (visible dans le dashboard admin).
 `STT_API_KEY` sinon `LLM_API_KEY` est réutilisée ; `STT_LANGUAGE=fr` pour forcer la langue.
-Tout fichier audio déposé (note vocale, enregistrement d'appel, média téléchargé via `/lien`) est transcrit
+Tout fichier audio déposé (note vocale, enregistrement d'appel, média téléchargé via `@assistant importe`) est transcrit
 automatiquement si le STT est configuré ; sinon `POST /api/files/:id/transcribe` (bouton 🎙️ dans l'espace documentaire).
 
 > **Dépannage « STT non configuré » alors que le `.env` contient `STT_*`** : le `.env` est monté en lecture
@@ -261,9 +263,9 @@ reste réessayable avec le bouton 🎙️ de l'espace documentaire.
 La transcription brute est déposée automatiquement dans l'espace documentaire (indexée RAG) ; les boutons
 **Résumé** / **Compte-rendu** de l'espace documentaire appellent le LLM configuré (`POST /api/files/:id/derive`).
 
-### /lien : médias distants (émissions radio, podcasts)
+### @assistant importe : médias distants (émissions radio, podcasts)
 
-`/lien <url> [titre]` (ou juste coller le lien média seul) :
+`@assistant importe <url> [titre]` (ou juste coller le lien média seul) :
 1. Le serveur télécharge le fichier (plafond `MAX_LINK_FETCH_MB`, anti-SSRF : `LINK_FETCH_ALLOWED_DOMAINS`,
    IP privées bloquées) et le dépose dans l'espace documentaire, attaché au message.
 2. S'il est audio (m4a, mp3, webm…) : **transcription directe** via le STT (pas besoin de convertir en webm),
@@ -282,7 +284,7 @@ centimes selon le modèle), tracé dans le dashboard admin.
 ### RAG sur les documents
 
 Les fichiers déposés (`.txt`, `.md`, `.csv`, `.json`, `.html`, `.pdf`) sont découpés en passages
-(`RAG_CHUNK_SIZE`, ~1200 caractères) et indexés dans `doc_chunks`. `/ask` et `/solve` retrouvent les
+(`RAG_CHUNK_SIZE`, ~1200 caractères) et indexés dans `doc_chunks`. `@assistant` et `@assistant Propose des solutions` retrouvent les
 `RAG_TOP_K` passages les plus pertinents (recherche lexicale, sans appel d'embeddings donc **sans coût
 LLM supplémentaire**) et les injectent dans le prompt avec citation du document.
 
@@ -421,7 +423,7 @@ Le serveur vérifie l’accès au salon à chaque requête.
 ## Structure du projet
 
 ```
-server/   API REST + WebSocket, SQLite, upload, appels, RAG, STT, /lien, explorateur de documents (folders + file_events), suivi de conso LLM (Node.js/TypeScript)
+server/   API REST + WebSocket, SQLite, upload, appels, RAG, STT, @assistant importe, explorateur de documents (folders + file_events), suivi de conso LLM (Node.js/TypeScript)
   src/llm/ providers (OpenAI-compatible, Anthropic) + pricing + rag + stt + derive + link + commandes
 web/      Interface React + Material UI (Vite) : chat, présence, espace documentaire (explorateur), appels WebRTC, dashboard admin
 deploy/   Caddyfile + security-groups.md
@@ -432,7 +434,7 @@ docker-compose.yml (chat + coturn + wireguard + caddy) / Dockerfile (avec ffmpeg
 
 - Mots de passe hashés (bcrypt), tokens JWT signés (30 jours), `.env` jamais commité (`.gitignore`)
 - Security group restrictif (voir déploiement) : 22/443 limités à l'IP du PC, 80/51820/UDP TURN ouverts, reste en DROP ; le téléphone accède via le VPN WireGuard
-- `/lien` : allowlist de domaines (`LINK_FETCH_ALLOWED_DOMAINS`), IP privées/localhost/métadonnées cloud bloquées (anti-SSRF), plafond de taille `MAX_LINK_FETCH_MB` ; ne jamais mettre `LINK_FETCH_ALLOW_PRIVATE=1` en production
+- `@assistant importe` : allowlist de domaines (`LINK_FETCH_ALLOWED_DOMAINS`), IP privées/localhost/métadonnées cloud bloquées (anti-SSRF), plafond de taille `MAX_LINK_FETCH_MB` ; ne jamais mettre `LINK_FETCH_ALLOW_PRIVATE=1` en production
 - Les commandes LLM envoient les `LLM_CONTEXT_MESSAGES` derniers messages **et** les `RAG_TOP_K`
   extraits de documents au fournisseur choisi : en hébergement interne pur, préférez Ollama/vLLM local
 - Les transcriptions d'appels partent vers le fournisseur STT choisi : préférez un Whisper local pour
