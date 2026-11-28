@@ -8,6 +8,8 @@ import AdminDialog from './components/AdminDialog';
 import AgendaDrawer from './components/AgendaDrawer';
 import CallDialog from './components/CallDialog';
 import CallChatPanel from './components/CallChatPanel';
+import MiniAppsDialog from './components/MiniAppsDialog';
+import { localDateTime } from './agenda-time';
 import ChatComposer from './components/ChatComposer';
 import ChatHeader, { type ConnectionStatus } from './components/ChatHeader';
 import DocDrawer from './components/DocDrawer';
@@ -111,6 +113,17 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
   const ringtone = useCallRingtone(socket, user.id, room.id);
   const security = useSecurity(socket, connection === 'online');
   const [securityOpen, setSecurityOpen] = useState(false);
+  const [miniAppId, setMiniAppId] = useState<string | undefined>(() => new URLSearchParams(location.search).get('miniapp') ?? undefined);
+  const [miniAppsOpen, setMiniAppsOpen] = useState(() => new URLSearchParams(location.search).has('miniapp'));
+  const openMiniApp = useCallback((id: string) => {
+    const show = () => { setMiniAppId(id); setMiniAppsOpen(true); };
+    // Les modales du chat sont hors du contenu natif plein écran de l'appel.
+    if (window.document.fullscreenElement && window.document.exitFullscreen) void window.document.exitFullscreen().then(show, show);
+    else show();
+  }, []);
+  useEffect(() => {
+    if (security.review && window.document.fullscreenElement && window.document.exitFullscreen) void window.document.exitFullscreen().catch(() => {});
+  }, [security.review?.id]);
   const [documentRequest, setDocumentRequest] = useState<{ nonce: number; file: MessageFile; command: 'ask' | 'resume' }>();
 
   useEffect(() => {
@@ -230,6 +243,13 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
         setMessages((previous) =>
           previous.some((item) => item.id === message.id) ? previous : mergeMessages(previous, [message]),
         );
+      } else if (event.type === 'miniAppsChanged') {
+        void api.miniApps.list(request.signal).then(({ apps }) => {
+          if (request.signal.aborted) return;
+          const latest = new Map(apps.map((app) => [app.id, app]));
+          const update = (message: Message) => ({ ...message, apps: message.apps?.map((app) => latest.get(app.id) ?? app) });
+          liveTail.current = liveTail.current.map(update); setMessages((previous) => previous.map(update));
+        }).catch(() => {});
       } else if (event.type === 'documentAnalysis' && event.file) {
         const file = event.file;
         const update = (message: Message) => ({ ...message, files: message.files.map((item) => item.id === file.id ? { ...item, ...file } : item) });
@@ -473,6 +493,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
         onCall={() => { setCallMeeting(undefined); setCallOpen(true); }}
         onAgenda={() => setAgendaOpen(true)}
         onDocuments={() => setDocOpen(true)}
+        onMiniApps={() => { setMiniAppId(undefined); setMiniAppsOpen(true); }}
         onNotifications={() => { setNotificationError(null); setNotificationsOpen(true); dismissToast(); void feed.load(); }}
         onAdmin={onAdmin}
         onStats={() => setStatsOpen(true)}
@@ -552,6 +573,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
                         groupStart={groupStart}
                         highlighted={highlighted?.id === message.id}
                         receipt={receipts.get(message.id)}
+                        onOpenMiniApp={openMiniApp}
                         onUseFile={(file, command) => setDocumentRequest((previous) => ({ nonce: (previous?.nonce ?? 0) + 1, file, command }))}
                       />
                     </Fragment>
@@ -648,8 +670,18 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
         onRead={setDocument}
         onCallChange={setCall}
         chat={(visible, retract) => <CallChatPanel visible={visible} messages={messages} users={users} user={user} socket={socket}
-          typing={typing} assistantResponding={activity.assistantResponding} onPublished={publish} onTyping={reportTyping} onClose={retract} />}
+          typing={typing} assistantResponding={activity.assistantResponding} onPublished={publish} onTyping={reportTyping} onClose={retract} onOpenMiniApp={openMiniApp} />}
       />
+      <MiniAppsDialog open={miniAppsOpen} appId={miniAppId} onSelect={setMiniAppId} roomId={room.id} socket={socket}
+        onClose={() => {
+          setMiniAppsOpen(false);
+          const url = new URL(location.href); url.searchParams.delete('miniapp'); history.replaceState(null, '', url);
+        }}
+        onSchedule={(draft) => {
+          setMiniAppsOpen(false); setAgendaResult({ kind: 'draft', draft: { title: draft.title, agenda: draft.agenda,
+            localStart: localDateTime(draft.startsAt), durationMinutes: draft.durationMinutes, participantIds: draft.participantIds }, unresolved: [] });
+          setAgendaOpen(true);
+        }} />
       {document && <MeetingDocumentDialog key={document.id} file={document} onClose={() => setDocument(undefined)} />}
     </Box>
   );

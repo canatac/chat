@@ -18,6 +18,7 @@ interface Props {
   onPublished: (message: Message) => void;
   onTyping: (active: boolean) => void;
   onClose: () => void;
+  onOpenMiniApp?: (id: string) => void;
 }
 
 export default function CallChatPanel(props: Props) {
@@ -45,6 +46,7 @@ export default function CallChatPanel(props: Props) {
       {props.messages.slice(-80).map((message) => <MessageRow key={message.id} message={message}
         sender={props.users.find((u) => u.id === message.user.id) ?? message.user} own={message.user.id === props.user.id}
         groupStart highlighted={false} receipt={receipts.get(message.id)}
+        onOpenMiniApp={props.onOpenMiniApp}
         onUseFile={(file, command) => setDocumentRequest((previous) => ({ nonce: (previous?.nonce ?? 0) + 1, file, command }))} />)}
     </Box>
     {newMessages && <Button size="small" onClick={bottom}>Voir les nouveaux messages</Button>}

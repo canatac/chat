@@ -10,6 +10,7 @@ import { chatColors } from '../theme';
 import type { Mention, Message, MessageFile, MessageReceipt, User } from '../types';
 import MarkdownContent from './MarkdownContent';
 import DocumentAnalysis from './DocumentAnalysis';
+import MiniAppCard from './MiniAppCard';
 
 interface Props {
   message: Message;
@@ -19,6 +20,7 @@ interface Props {
   highlighted: boolean;
   receipt?: MessageReceipt;
   onUseFile?: (file: MessageFile, command: 'ask' | 'resume') => void;
+  onOpenMiniApp?: (id: string) => void;
 }
 
 const hours = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -156,7 +158,7 @@ function ReceiptStatus({ receipt }: { receipt?: MessageReceipt }) {
   );
 }
 
-export default function MessageRow({ message, sender, own, groupStart, highlighted, receipt, onUseFile }: Props) {
+export default function MessageRow({ message, sender, own, groupStart, highlighted, receipt, onUseFile, onOpenMiniApp }: Props) {
   const time = hours.format(new Date(message.createdAt));
   const isBot = message.user.isBot;
   const author = own ? 'Vous' : isBot ? 'Assistant' : sender.name;
@@ -228,6 +230,7 @@ export default function MessageRow({ message, sender, own, groupStart, highlight
           {!attachmentOnly && (isBot
             ? <MarkdownContent content={message.content} />
             : <MessageText content={message.content} mentions={message.mentions ?? []} />)}
+          {message.apps?.map((app) => <MiniAppCard key={app.id} app={app} onOpen={onOpenMiniApp} />)}
           {files.length > 0 && (
             <Box sx={{ display: 'grid', minWidth: 0, gap: 0.7, mt: attachmentOnly ? 0 : 0.8 }}>
               {files.map((file) => <FileDownload key={file.id} file={file} onUseFile={onUseFile} />)}

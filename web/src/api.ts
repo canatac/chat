@@ -3,6 +3,7 @@ import type { AgendaAssistantResponse, Meeting, MeetingInput, MeetingResponse } 
 import type { MessageReceipt, UnreadMessages } from './types';
 import type { SecurityPolicy, SecurityState } from './types';
 import type { DocumentServiceHealth } from './types';
+import type { MiniAppSummary, MiniAppDetail, MiniAppAnswers } from './types';
 
 interface FileListRequest {
   query: string;
@@ -101,7 +102,28 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+async function miniAppDownload(id: string, kind: 'page' | 'export', signal?: AbortSignal): Promise<Response> {
+  const response = await fetch(`/api/mini-apps/${encodeURIComponent(id)}/${kind}`, { headers: sessionHeaders(), signal });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as { error?: string };
+    throw new ApiError(body.error ?? 'Mini-app indisponible.', response.status);
+  }
+  return response;
+}
+
 export const api = {
+  miniApps: {
+    list: (signal?: AbortSignal) => req<{ apps: MiniAppSummary[]; defaultTtlHours: number }>('/api/mini-apps', { signal }),
+    get: (id: string, signal?: AbortSignal) => req<MiniAppDetail>('/api/mini-apps/' + encodeURIComponent(id), { signal }),
+    generate: (prompt: string, ttlHours: number) => req<{ app?: MiniAppSummary; question?: string }>('/api/mini-apps/generate', { method: 'POST', body: JSON.stringify({ prompt, ttlHours }) }),
+    respond: (id: string, answers: MiniAppAnswers) => req<MiniAppDetail>(`/api/mini-apps/${encodeURIComponent(id)}/response`, { method: 'PUT', body: JSON.stringify({ answers }) }),
+    close: (id: string, slotId?: string) => req<MiniAppDetail>(`/api/mini-apps/${encodeURIComponent(id)}/close`, { method: 'POST', body: JSON.stringify(slotId ? { slotId } : {}) }),
+    renew: (id: string, ttlHours: number) => req<MiniAppDetail>(`/api/mini-apps/${encodeURIComponent(id)}/renew`, { method: 'POST', body: JSON.stringify({ ttlHours }) }),
+    delete: (id: string) => req<void>(`/api/mini-apps/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    page: async (id: string, signal?: AbortSignal) => (await miniAppDownload(id, 'page', signal)).text(),
+    export: async (id: string) => (await miniAppDownload(id, 'export')).blob(),
+    agenda: (id: string) => req<{ title: string; agenda: string; startsAt: number; timeZone: string; durationMinutes: number; participantIds: number[] }>(`/api/mini-apps/${encodeURIComponent(id)}/agenda-draft`),
+  },
   security: {
     get: (signal?: AbortSignal) => req<SecurityState>('/api/security', { signal }),
     check: () => req<{ health: SecurityState['health'] }>('/api/security/check', { method: 'POST' }),
