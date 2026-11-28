@@ -33,6 +33,8 @@ import { CallAssistant } from './recordings/assistant.js';
 import { MiniAppGeneration, type MiniAppRow, type MiniAppSummary } from './miniapps/store.js';
 import { generateMiniApp } from './miniapps/generate.js';
 import { mountMiniApps } from './miniapps/routes.js';
+import { ZipSiteImporter } from './miniapps/zip-import.js';
+import { ZipSitePreview } from './miniapps/zip-preview.js';
 import { formatContext } from './llm/commands.js';
 
 export interface PublicUser {
@@ -1705,7 +1707,7 @@ export function createServer(config: Config, dataDir: string, analyzer?: Analyze
   const db = new DB(dataDir);
   const resources = new FileResources(dataDir, config.FILE_STORAGE_MAX_MB * MiB, config.FILE_STORAGE_MIN_FREE_MB * MiB);
   const documents = new DocumentQueue(config.TIKA_URL, config.RAG_CHUNK_SIZE, resources);
-  config = { ...config, fileResources: resources, documents, mediaTasks: new MediaTasks(), miniApps: { store: db.miniApps, generation: new MiniAppGeneration() } };
+  config = { ...config, fileResources: resources, documents, mediaTasks: new MediaTasks(), miniApps: { store: db.miniApps, generation: new MiniAppGeneration(), zipImporter: new ZipSiteImporter(db.miniApps, resources) } };
   db.miniApps.expire();
   const miniAppsCleanup = setInterval(() => db.miniApps.expire(), 60_000);
   miniAppsCleanup.unref();
@@ -1745,6 +1747,13 @@ export function createServer(config: Config, dataDir: string, analyzer?: Analyze
       runtimes.get(roomId)?.archive();
     },
   });
+
+  const zipPreview = new ZipSitePreview(db.miniApps, (token, roomId, userId) => {
+    const account = resolveAccount(token);
+    return Boolean(account && account.id === userId && directory.accessRoom(account, roomId));
+  });
+  config.miniApps!.zipPreview = zipPreview;
+  app.use('/_mini-sites', zipPreview.proxy);
 
   app.use((req, res, next) => {
     if (!req.path.startsWith('/api/')) {
@@ -1812,6 +1821,7 @@ export function createServer(config: Config, dataDir: string, analyzer?: Analyze
       await documents.close();
       await Promise.all([...runtimes.values()].map((runtime) => runtime.guard.close()));
       await Promise.all([...runtimes.values()].map((runtime) => runtime.commandsDone()));
+      await zipPreview.close();
       await new Promise<void>((resolve) => setImmediate(resolve));
       return new Promise<void>((resolve) => {
         for (const client of wss.clients) client.terminate();

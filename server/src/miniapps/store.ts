@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { MINIAPP_LIMITS as limits, MiniAppError, validateAnswers, type Answers, type Definition } from './schema.js';
 
@@ -10,6 +11,9 @@ export interface MiniAppRow {
 interface ResponseRow { user_id: number; name: string; answers: string; bytes: number; updated_at: number }
 export interface MiniAppSummary { id: string; kind: Definition['kind']; title: string; description: string; creatorId: number;
   createdAt: number; expiresAt: number; state: 'active' | 'closed' | 'expired' | 'deleted'; responseCount: number }
+export interface StagedAsset { path: string; mime: string; file: string; bytes: number }
+export const ZIP_SITE_LIMITS = { compressedBytes: 20 * 1024 * 1024, expandedBytes: 50 * 1024 * 1024,
+  assetBytes: 10 * 1024 * 1024, entries: 500, ratio: 200, totalBytes: 128 * 1024 * 1024, importTimeoutMs: 15_000 } as const;
 
 /** Catalogue unique pour la VM ; chaque lecture ou mutation exige le salon. */
 export class MiniAppStore {
@@ -29,12 +33,17 @@ export class MiniAppStore {
         answers TEXT NOT NULL, bytes INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (app_id, user_id)
       );
       CREATE TABLE IF NOT EXISTS mini_app_generations (user_id INTEGER NOT NULL, started_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS mini_app_assets (
+        app_id TEXT NOT NULL REFERENCES mini_apps(id) ON DELETE CASCADE, path TEXT NOT NULL,
+        mime TEXT NOT NULL, content BLOB NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(app_id,path)
+      );
     `);
   }
 
   expire(): void {
     const now = this.now();
     this.db.prepare('DELETE FROM mini_app_responses WHERE app_id IN (SELECT id FROM mini_apps WHERE expires_at <= ? OR purged_at IS NOT NULL)').run(now);
+    this.db.prepare('DELETE FROM mini_app_assets WHERE app_id IN (SELECT id FROM mini_apps WHERE expires_at <= ? OR purged_at IS NOT NULL)').run(now);
     this.db.prepare("UPDATE mini_apps SET definition = '{}', description = '', bytes = 0, selected_slot = NULL, purged_at = ? WHERE expires_at <= ? AND purged_at IS NULL").run(now, now);
     // Les anciennes cartes restent compréhensibles ; leurs données sont effacées.
     this.db.exec('DELETE FROM mini_apps WHERE id IN (SELECT id FROM mini_apps WHERE purged_at IS NOT NULL ORDER BY purged_at DESC LIMIT -1 OFFSET 1000)');
@@ -68,6 +77,29 @@ export class MiniAppStore {
     this.db.prepare('INSERT INTO mini_apps (id,room_id,creator_id,kind,title,description,definition,bytes,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .run(id, roomId, userId, spec.kind, spec.title, spec.description, definition, bytes, now, now + ttlHours * 3_600_000);
     return this.get(roomId, id);
+  }
+
+  checkAssetCapacity(bytes: number): void {
+    this.expire();
+    const used = (this.db.prepare('SELECT COALESCE(SUM(bytes),0) AS n FROM mini_app_assets').get() as { n: number }).n;
+    if (used + bytes > ZIP_SITE_LIMITS.totalBytes) throw new MiniAppError(507, 'Quota global des sites ZIP atteint (128 Mio). Supprimer un site inutilisé.');
+  }
+
+  importSite(roomId: number, userId: number, spec: Definition, ttlHours: number, assets: StagedAsset[]): MiniAppRow {
+    this.checkCapacity(roomId); this.checkAssetCapacity(assets.reduce((n, a) => n + a.bytes, 0));
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const app = this.create(roomId, userId, spec, ttlHours);
+      const insert = this.db.prepare('INSERT INTO mini_app_assets (app_id,path,mime,content,bytes) VALUES (?,?,?,?,?)');
+      for (const asset of assets) insert.run(app.id, asset.path, asset.mime, readFileSync(asset.file), asset.bytes);
+      this.db.exec('COMMIT'); return app;
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+
+  asset(roomId: number, id: string, assetPath: string): { mime: string; content: Uint8Array; bytes: number } | undefined {
+    const app = this.available(roomId, id);
+    if (app.kind !== 'zip-site') throw new MiniAppError(400, 'Ce site ne provient pas d’un ZIP.');
+    return this.db.prepare('SELECT mime,content,bytes FROM mini_app_assets WHERE app_id=? AND path=?').get(id, assetPath) as unknown as { mime: string; content: Uint8Array; bytes: number } | undefined;
   }
 
   get(roomId: number, id: string): MiniAppRow {
@@ -149,6 +181,7 @@ export class MiniAppStore {
   delete(roomId: number, id: string): void {
     this.get(roomId, id);
     this.db.prepare('DELETE FROM mini_app_responses WHERE app_id = ?').run(id);
+    this.db.prepare('DELETE FROM mini_app_assets WHERE app_id = ?').run(id);
     this.db.prepare("UPDATE mini_apps SET definition='{}', description='', bytes=0, selected_slot=NULL, purged_at=?, deleted_at=? WHERE id=? AND room_id=?")
       .run(this.now(), this.now(), id, roomId);
   }

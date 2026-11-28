@@ -30,6 +30,8 @@ Les créneaux sont classés selon les « oui », puis les « non » et les « pe
 
 ## Expiration et accès
 
+Les sites existants peuvent aussi être [importés en ZIP et testés sur un serveur web temporaire](chatroom-sites-zip.md). Ce nouveau type conserve les mêmes cartes et durées de vie. Les plafonds spécifiques et le fonctionnement des URL d’aperçu sont détaillés dans ce guide.
+
 Les liens nécessitent une session et l’accès au salon concerné. Ils ne sont pas des liens publics anonymes. Un utilisateur d’un autre salon ne peut accéder ni au contenu, ni aux votes, ni aux exports, même s’il connaît l’identifiant de l’app.
 
 La durée par défaut est de **7 jours**, réglable de **1 heure à 30 jours**. Une durée numérique indiquée dans la demande (`pendant 24 heures`, `pour 3 jours`) est prise en compte pour une création depuis le chat. Dans le panneau, le sélecteur de durée prévaut. Le créateur ou un administrateur peut prolonger une app non expirée, clore ses réponses ou supprimer son contenu et ses réponses immédiatement après confirmation.

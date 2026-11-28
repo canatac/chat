@@ -5,6 +5,8 @@ import type { FileResources } from './documents/resources.js';
 import type { DocumentQueue } from './documents/queue.js';
 import type { MediaTasks } from './recordings/media-tasks.js';
 import type { MiniAppGeneration, MiniAppStore } from './miniapps/store.js';
+import type { ZipSiteImporter } from './miniapps/zip-import.js';
+import type { ZipSitePreview } from './miniapps/zip-preview.js';
 
 const envSchema = z.object({
   HOST: z.string().optional(),
@@ -53,7 +55,7 @@ export type Config = z.infer<typeof envSchema> & {
   fileResources?: FileResources;
   documents?: DocumentQueue;
   mediaTasks?: MediaTasks;
-  miniApps?: { store: MiniAppStore; generation: MiniAppGeneration };
+  miniApps?: { store: MiniAppStore; generation: MiniAppGeneration; zipImporter?: ZipSiteImporter; zipPreview?: ZipSitePreview };
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

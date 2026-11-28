@@ -8,6 +8,7 @@ import { api, ApiError } from '../api';
 import type { MiniAppAnswers, MiniAppDetail, MiniAppQuestion, MiniAppSummary } from '../types';
 import type { ChatSocket } from '../ws';
 import MiniAppCard, { miniAppKind } from './MiniAppCard';
+import ZipSitePreview from './ZipSitePreview';
 
 interface Props {
   open: boolean; appId?: string; roomId: number; socket: ChatSocket | null;
@@ -40,6 +41,7 @@ export default function MiniAppsDialog({ open, appId, roomId, socket, onSelect, 
   const [html, setHtml] = useState('');
   const [answers, setAnswers] = useState<MiniAppAnswers>({});
   const [prompt, setPrompt] = useState('');
+  const [zip, setZip] = useState<File | null>(null);
   const [ttlHours, setTtlHours] = useState(168);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -116,6 +118,12 @@ export default function MiniAppsDialog({ open, appId, roomId, socket, onSelect, 
     } catch (error) { setError(errorMessage(error)); }
     finally { setBusy(false); }
   };
+  const importZip = async () => {
+    if (!zip || busy) return; setBusy(true); setError(null); setNotice(null);
+    try { const result = await api.miniApps.importZip(zip, ttlHours); setZip(null); onSelect(result.app.id); void loadList().catch(() => {}); }
+    catch (error) { setError(errorMessage(error)); }
+    finally { setBusy(false); }
+  };
   const download = async () => {
     if (!appId) return;
     try {
@@ -161,13 +169,23 @@ export default function MiniAppsDialog({ open, appId, roomId, socket, onSelect, 
           </TextField>
           <Button variant="contained" disabled={busy || !prompt.trim()} onClick={() => void generate()}>{busy ? 'Création en cours…' : 'Créer la mini-app'}</Button>
         </Box>
+        <Box sx={{ p: 2, mb: 3, border: '1px solid #dce6e5', borderRadius: 2 }}>
+          <Typography component="h2" sx={{ fontWeight: 700, mb: 1 }}>Importer un site web ZIP</Typography>
+          <Typography variant="body2" sx={{ mb: 1.5 }}>HTML, CSS, JavaScript, images et polices, avec un index.html. Pour React/Vite, importer le build dist. La durée choisie ci-dessus s’applique aussi au site importé.</Typography>
+          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+            <Button component="label" variant="outlined" disabled={busy}>Choisir un ZIP<input type="file" accept=".zip,application/zip" aria-label="Site web ZIP" hidden onChange={(event) => { setZip(event.target.files?.[0] ?? null); event.target.value = ''; }} /></Button>
+            <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{zip?.name ?? 'Aucun fichier sélectionné'}</Typography>
+            <Button variant="contained" disabled={busy || !zip} onClick={() => void importZip()}>{busy && zip ? 'Import en cours…' : 'Importer le site'}</Button>
+          </Box>
+          <Typography variant="caption" display="block" sx={{ mt: 1 }}>20 Mio ZIP · 50 Mio décompressés · 500 entrées · 10 Mio par fichier (HTML/CSS : 1 Mio).</Typography>
+        </Box>
         <Typography component="h2" sx={{ fontWeight: 700 }}>Apps du salon</Typography>
         {!loading && !apps.length && <Typography variant="body2" sx={{ py: 2 }}>Aucune mini-app pour le moment.</Typography>}
         {apps.map((app) => <MiniAppCard key={app.id} app={app} onOpen={onSelect} />)}
       </>}
       {data && appId && <>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 1 }}>
-          <Chip label={miniAppKind[data.spec.kind]} size="small" /><Chip label={data.app.state === 'closed' ? 'Réponses closes' : `${data.app.responseCount} réponse(s)`} size="small" />
+          <Chip label={miniAppKind[data.spec.kind]} size="small" />{['form', 'availability'].includes(data.spec.kind) && <Chip label={data.app.state === 'closed' ? 'Réponses closes' : `${data.app.responseCount} réponse(s)`} size="small" />}
           <Typography variant="caption">Expire le {new Date(data.app.expiresAt).toLocaleString('fr-FR')}</Typography>
         </Box>
         <Typography sx={{ whiteSpace: 'pre-wrap', mb: 2, overflowWrap: 'anywhere' }}>{data.spec.description}</Typography>
@@ -178,6 +196,7 @@ export default function MiniAppsDialog({ open, appId, roomId, socket, onSelect, 
         </Box>
         {data.spec.kind === 'site' && (html ? <Box component="iframe" title={'Site temporaire : ' + data.app.title} srcDoc={html}
           sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" sx={{ display: 'block', width: '100%', height: '65dvh', minHeight: 300, border: '1px solid #dce6e5', borderRadius: 2, bgcolor: '#fff' }} /> : <Typography>Chargement du site…</Typography>)}
+        {open && data.spec.kind === 'zip-site' && <ZipSitePreview key={appId} data={data} />}
         {data.spec.kind === 'form' && <Box component="form" onSubmit={(event) => { event.preventDefault(); void mutate(() => api.miniApps.respond(appId, answers), 'Réponse enregistrée.'); }}>
           <Box sx={{ display: 'grid', gap: 2.5 }}>{data.spec.questions!.map((q) => <QuestionInput key={q.id} question={q} value={answers[q.id]} disabled={formDisabled} onChange={(value) => change(q.id, value)} />)}</Box>
           <Button type="submit" variant="contained" sx={{ mt: 2 }} disabled={formDisabled}>{data.ownAnswers ? 'Mettre à jour ma réponse' : 'Enregistrer ma réponse'}</Button>
@@ -227,8 +246,8 @@ export default function MiniAppsDialog({ open, appId, roomId, socket, onSelect, 
         {data.canManage && <Box sx={{ mt: 3, pt: 2, borderTop: '1px solid #dce6e5' }}>
           <Typography sx={{ fontWeight: 700, mb: 1 }}>Gérer cette mini-app</Typography>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
-            {data.spec.kind !== 'site' && <Button disabled={busy} onClick={() => void download()}>Exporter les réponses CSV</Button>}
-            {data.spec.kind !== 'site' && data.app.state === 'active' && <Button disabled={busy} onClick={() => void mutate(() => api.miniApps.close(appId), 'Les réponses sont closes.')}>Clore les réponses</Button>}
+            {['form', 'availability'].includes(data.spec.kind) && <Button disabled={busy} onClick={() => void download()}>Exporter les réponses CSV</Button>}
+            {['form', 'availability'].includes(data.spec.kind) && data.app.state === 'active' && <Button disabled={busy} onClick={() => void mutate(() => api.miniApps.close(appId), 'Les réponses sont closes.')}>Clore les réponses</Button>}
             <TextField label="Prolonger de" select size="small" sx={{ minWidth: 140 }} value={ttlHours} disabled={busy} onChange={(event) => setTtlHours(Number(event.target.value))}>
               {!durations.some((item) => item.value === ttlHours) && <MenuItem value={ttlHours}>{ttlHours} heures</MenuItem>}
               {durations.map((item) => <MenuItem key={item.value} value={item.value}>{item.label}</MenuItem>)}

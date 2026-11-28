@@ -28,9 +28,10 @@ export const definitionInput = z.discriminatedUnion('kind', [
 export type Question = z.infer<typeof question> & { id: string };
 export interface Slot { id: string; startsAt: number; durationMinutes: number }
 export interface Definition {
-  kind: 'site' | 'form' | 'availability'; title: string; description: string; accent: string;
+  kind: 'site' | 'form' | 'availability' | 'zip-site'; title: string; description: string; accent: string;
   sections?: { heading: string; body: string; bullets: string[]; link?: { label: string; href: string } }[];
   questions?: Question[]; slots?: Slot[]; timeZone?: string;
+  archive?: { entryPoint: string; files: number; bytes: number };
 }
 export type AnswerValue = string | string[] | number | null;
 export type Answers = Record<string, AnswerValue>;
@@ -57,7 +58,7 @@ export function validateAnswers(spec: Definition, value: unknown): Answers {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new MiniAppError(400, 'Réponses invalides.');
   if (Buffer.byteLength(JSON.stringify(value)) > MINIAPP_LIMITS.responseBytes) throw new MiniAppError(413, 'Réponses limitées à 8 Kio.');
   const fields = spec.kind === 'availability' ? spec.slots!.map((slot) => slot.id) : spec.questions?.map((q) => q.id) ?? [];
-  if (spec.kind === 'site' || Object.keys(value).some((key) => !fields.includes(key))) throw new MiniAppError(400, 'Un champ ne correspond pas à cette mini-app.');
+  if (spec.kind === 'site' || spec.kind === 'zip-site' || Object.keys(value).some((key) => !fields.includes(key))) throw new MiniAppError(400, 'Un champ ne correspond pas à cette mini-app.');
   const input = value as Record<string, unknown>;
   const answers: Answers = {};
   if (spec.kind === 'availability') {

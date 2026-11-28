@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { zip } from '../../server/tests/helpers/zip-fixture';
 
 const password = 'miniapps-e2e-password';
 
@@ -68,4 +69,40 @@ test('deux membres répondent puis le créateur retient un créneau', async ({ b
     await expect(alice.getByRole('button', { name: 'Préparer l’appel dans l’agenda', exact: true })).toBeVisible();
     await expect(bob.getByRole('button', { name: 'Mettre à jour mes disponibilités', exact: true })).toBeDisabled();
   } finally { await a.close(); await b.close(); await f.close(); }
+});
+
+for (const width of [360, 1440]) test(`site ZIP : import, modules, isolation du chat et arrêt du serveur à ${width}px`, async ({ browser }) => {
+  const f = await fixture(); const context = await browser.newContext({ viewport: { width, height: 900 } });
+  try {
+    const page = await context.newPage(); await page.addInitScript((value) => localStorage.setItem('chat.token', value), f.alice);
+    await page.goto(f.base + '/?room=1');
+    await expect(page.getByRole('button', { name: 'Compte de Alice', exact: true })).toBeVisible();
+    // The header button is desktop-only; its mobile equivalent is in the account menu.
+    const launcher = page.getByRole('button', { name: 'Mini-apps temporaires', exact: true });
+    if (await launcher.isVisible()) await launcher.click();
+    else { await page.getByRole('button', { name: 'Compte de Alice', exact: true }).click(); await page.getByRole('menuitem', { name: /Mini-apps/ }).click(); }
+    await page.getByLabel('Site web ZIP').setInputFiles({ name: 'demo.zip', mimeType: 'application/zip', buffer: zip([
+      { name: 'dist/index.html', text: '<!doctype html><link rel="stylesheet" href="/assets/app.css"><h1>Chargement</h1><button id="count">0</button><script type="module" src="/assets/app.js"></script>' },
+      { name: 'dist/assets/app.css', text: 'body { background: #eee; } h1 { color: rgb(0,128,0); }' },
+      { name: 'dist/assets/app.js', text: "import { title } from './chunk.js';document.querySelector('h1').textContent=title;let n=0;document.querySelector('#count').onclick=e=>e.target.textContent=String(++n);try{localStorage.getItem('chat.token');document.body.dataset.storage='accessible'}catch{document.body.dataset.storage='isolated'}try{parent.document.body;document.body.dataset.parent='accessible'}catch{document.body.dataset.parent='isolated'}" },
+      { name: 'dist/assets/chunk.js', text: "export const title='Modules prêts';" },
+    ]) });
+    await page.getByRole('button', { name: 'Importer le site', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Démarrer le serveur de test', exact: true })).toBeVisible();
+    await page.getByRole('checkbox', { name: /Activer le JavaScript/ }).check();
+    await page.getByRole('button', { name: 'Démarrer le serveur de test', exact: true }).click();
+    const preview = page.frameLocator('iframe[title="Site ZIP : demo"]');
+    await expect(preview.getByRole('heading', { name: 'Modules prêts' })).toBeVisible();
+    await expect(preview.getByRole('heading')).toHaveCSS('color', 'rgb(0, 128, 0)');
+    await preview.getByRole('button', { name: '0', exact: true }).click(); await expect(preview.getByRole('button', { name: '1', exact: true })).toBeVisible();
+    await expect(preview.locator('body')).toHaveAttribute('data-storage', 'isolated'); await expect(preview.locator('body')).toHaveAttribute('data-parent', 'isolated');
+    await expect(page.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    const temporary = await page.getByRole('textbox', { name: 'URL temporaire de test', exact: true }).inputValue();
+    await page.getByRole('button', { name: 'Arrêter le serveur de test', exact: true }).click();
+    await expect(page.locator('iframe')).toHaveCount(0); expect((await page.request.get(temporary)).status()).toBe(410);
+    await page.getByRole('button', { name: 'Démarrer le serveur de test', exact: true }).click();
+    await page.getByRole('button', { name: 'Fermer les mini-apps', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  } finally { await context.close(); await f.close(); }
 });

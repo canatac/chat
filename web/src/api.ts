@@ -113,6 +113,12 @@ async function miniAppDownload(id: string, kind: 'page' | 'export', signal?: Abo
 
 export const api = {
   miniApps: {
+    importZip: (file: File, ttlHours: number) => {
+      const body = new FormData(); body.append('file', file); body.append('ttlHours', String(ttlHours));
+      return req<{ app: MiniAppSummary }>('/api/mini-apps/import-zip', { method: 'POST', body });
+    },
+    startTest: (id: string, javascript: boolean) => req<{ ticket: string; url: string; expiresAt: number; javascript: boolean }>(`/api/mini-apps/${encodeURIComponent(id)}/test/start`, { method: 'POST', body: JSON.stringify({ javascript, origin: location.origin }) }),
+    stopTest: (id: string, ticket: string) => req<void>(`/api/mini-apps/${encodeURIComponent(id)}/test/stop`, { method: 'POST', body: JSON.stringify({ ticket }) }),
     list: (signal?: AbortSignal) => req<{ apps: MiniAppSummary[]; defaultTtlHours: number }>('/api/mini-apps', { signal }),
     get: (id: string, signal?: AbortSignal) => req<MiniAppDetail>('/api/mini-apps/' + encodeURIComponent(id), { signal }),
     generate: (prompt: string, ttlHours: number) => req<{ app?: MiniAppSummary; question?: string }>('/api/mini-apps/generate', { method: 'POST', body: JSON.stringify({ prompt, ttlHours }) }),

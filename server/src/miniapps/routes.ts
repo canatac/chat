@@ -9,13 +9,16 @@ import { generateMiniApp } from './generate.js';
 import { MiniAppError, MINIAPP_LIMITS, normalizeDefinition } from './schema.js';
 import { PAGE_CSP, renderPage } from './render.js';
 import type { MiniAppRow } from './store.js';
+import { ZIP_SITE_LIMITS } from './store.js';
+import fs from 'node:fs';
+import { DocumentError } from '../documents/limits.js';
 
 interface Dependencies { db: DB; config: Config; roomId: number; publish: (app: MiniAppRow) => void; changed: (id: string) => void; members: () => { id: number }[]; track: (task: Promise<unknown>) => void; announce: (text: string) => void }
 const ttl = z.number().int().min(1).max(MINIAPP_LIMITS.maxTtlHours);
 const sendError = (res: Response, error: unknown) => {
-  const status = error instanceof MiniAppError ? error.statusCode : error instanceof SecurityBlocked ? 403 : 500;
+  const status = error instanceof MiniAppError || error instanceof DocumentError ? error.statusCode : error instanceof SecurityBlocked ? 403 : 500;
   if (status === 429) res.setHeader('Retry-After', '30');
-  res.status(status).json({ error: error instanceof MiniAppError || error instanceof SecurityBlocked ? error.message : 'Impossible de traiter cette mini-app.' });
+  res.status(status).json({ error: error instanceof MiniAppError || error instanceof DocumentError || error instanceof SecurityBlocked ? error.message : 'Impossible de traiter cette mini-app.' });
 };
 
 export function mountMiniApps(router: Router, deps: Dependencies): void {
@@ -31,7 +34,42 @@ export function mountMiniApps(router: Router, deps: Dependencies): void {
   router.use('/api/mini-apps', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
 
   router.get('/api/mini-apps', (_req, res) => {
-    try { res.json({ apps: store.list(roomId), limits: MINIAPP_LIMITS, defaultTtlHours: config.MINIAPP_TTL_HOURS }); } catch (error) { sendError(res, error); }
+    try { res.json({ apps: store.list(roomId), limits: MINIAPP_LIMITS, zipLimits: ZIP_SITE_LIMITS, defaultTtlHours: config.MINIAPP_TTL_HOURS }); } catch (error) { sendError(res, error); }
+  });
+
+  const importer = config.miniApps!.zipImporter;
+  if (importer) router.post('/api/mini-apps/import-zip', config.fileResources!.upload(importer.uploadDir, 20), async (req, res) => {
+    try {
+      if (!req.file || !/\.zip$/i.test(req.file.originalname)) throw new MiniAppError(400, 'Choisir un fichier .zip contenant un site statique.');
+      const body = z.object({ title: z.string().trim().min(1).max(120).optional(), ttlHours: z.coerce.number().int().min(1).max(720).optional() }).strict().safeParse(req.body);
+      if (!body.success) throw new MiniAppError(400, 'Titre ou durée de vie invalide.');
+      const task = importer.import(req.file.path, roomId, viewer(req), body.data.title ?? (req.file.originalname.replace(/\.zip$/i, '').trim().slice(0, 120) || 'Site ZIP'), body.data.ttlHours ?? config.MINIAPP_TTL_HOURS);
+      deps.track(task); const app = await task; deps.publish(app); res.status(201).json({ app: store.summary(app) });
+    } catch (error) { sendError(res, error); }
+    finally { if (req.file) { try { fs.rmSync(req.file.path, { force: true }); } catch { console.warn('Nettoyage du ZIP temporaire impossible ; nouvel essai au prochain démarrage.'); } } }
+  });
+
+  router.post('/api/mini-apps/:id/test/start', async (req, res) => {
+    try {
+      const body = z.object({ javascript: z.boolean().default(false), origin: z.string().url().max(2048).optional() }).strict().safeParse(req.body ?? {});
+      if (!body.success) throw new MiniAppError(400, 'Options du serveur de test invalides.');
+      const preview = config.miniApps!.zipPreview;
+      if (!preview) throw new MiniAppError(503, 'Serveur de test indisponible.');
+      const raw = req.get('Origin') ?? body.data.origin;
+      let origin: URL;
+      try { origin = raw ? new URL(raw) : new URL(`${req.protocol}://${req.get('host')}`); }
+      catch { throw new MiniAppError(400, 'Origine de l’aperçu invalide.'); }
+      if (!['http:', 'https:'].includes(origin.protocol) || origin.host !== req.get('host') || origin.username || origin.password) throw new MiniAppError(400, 'Origine de l’aperçu invalide.');
+      const task = preview.start(roomId, String(req.params.id), viewer(req), req.get('Authorization')?.replace(/^Bearer\s+/i, '') ?? '', origin.origin, body.data.javascript);
+      deps.track(task); res.status(201).json(await task);
+    } catch (error) { sendError(res, error); }
+  });
+  router.post('/api/mini-apps/:id/test/stop', (req, res) => {
+    try {
+      const body = z.object({ ticket: z.string().regex(/^[A-Za-z0-9_-]{32}$/) }).strict().safeParse(req.body);
+      if (!body.success) throw new MiniAppError(400, 'Identifiant d’aperçu invalide.');
+      config.miniApps!.zipPreview?.stop(roomId, String(req.params.id), viewer(req), body.data.ticket); res.status(204).end();
+    } catch (error) { sendError(res, error); }
   });
 
   router.post('/api/mini-apps/generate', async (req, res) => {
