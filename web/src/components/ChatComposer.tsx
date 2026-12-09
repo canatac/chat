@@ -7,7 +7,7 @@ import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import {
   Alert, Avatar, Box, Button, CircularProgress, IconButton, ListItemButton, ListItemText, Menu, MenuItem, Paper, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent, type SyntheticEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useId, type FocusEvent, type SyntheticEvent } from 'react';
 import { agendaTimeZone } from '../agenda-time';
 import { api } from '../api';
 import { formatFileSize } from '../formatFileSize';
@@ -19,15 +19,8 @@ import DocumentAnalysis from './DocumentAnalysis';
 
 const MAX_MESSAGE_LENGTH = 4000;
 
-const commands = [
-  { name: '/ask', description: 'Interroger les échanges et documents' },
-  { name: '/resume', description: 'Résumer les derniers échanges' },
-  { name: '/solve', description: 'Proposer des pistes pour un problème' },
-  { name: '/lien', description: 'Importer un lien audio' },
-  { name: '/agenda', description: 'Planifier un appel ou interroger l’agenda' },
-  { name: '/aide', description: 'Afficher les commandes disponibles' },
-];
-const documentCommands = new Set(['/ask', '/resume', '/solve']);
+const commands = [{ name: '@assistant', description: 'Demander à l’assistant : question, résumé, analyse ou actions à suivre' }];
+const documentCommands = new Set(['@assistant']);
 
 const toolStyle = {
   width: 39,
@@ -54,11 +47,11 @@ interface Props {
 }
 
 type MentionOption = { userId: number | null; name: string; avatar?: string | null; detail?: string };
-const mentionList = 'chat-mention-options';
-const optionId = (option: MentionOption) => 'chat-mention-option-' + (option.userId ?? 'room');
 const searchKey = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('fr');
 
 export default function ChatComposer({ onPublished, onAgenda, onTyping, typing, assistantResponding, members, ownId, documentRequest }: Props) {
+  const mentionList = 'chat-mentions-' + useId();
+  const optionId = (option: MentionOption) => mentionList + '-' + (option.userId ?? 'room');
   const [draft, setDraft] = useState('');
   const [mentions, setMentions] = useState<Mention[]>([]);
   const [caret, setCaret] = useState<number | null>(null);
@@ -89,7 +82,7 @@ export default function ChatComposer({ onPublished, onAgenda, onTyping, typing, 
     setDraft((previous) => {
       const command = commandIn(previous);
       const text = command ? previous.trimStart().slice(command.name.length).trimStart() : previous;
-      return '/' + documentRequest.command + ' ' + text;
+      return '@assistant ' + (documentRequest.command === 'resume' ? 'Résume ce document. ' : '') + text;
     });
     setMentions([]);
     setError(null);
@@ -111,10 +104,10 @@ export default function ChatComposer({ onPublished, onAgenda, onTyping, typing, 
     const people = members.filter((member) => member.mentionable !== false && !member.isBot);
     const counts = new Map<string, number>();
     for (const { name } of people) counts.set(searchKey(name), (counts.get(searchKey(name)) ?? 0) + 1);
-    const list: MentionOption[] = people.filter(({ id }) => id !== ownId).map(({ id, name, avatar }) => ({
-      userId: id, name, avatar, detail: (counts.get(searchKey(name)) ?? 0) > 1 || searchKey(name) === 'room' ? `Membre ${id}` : undefined,
+    const list: MentionOption[] = people.map(({ id, name, avatar }) => ({
+      userId: id, name, avatar, detail: id === ownId ? 'Vous' : (counts.get(searchKey(name)) ?? 0) > 1 || searchKey(name) === 'room' ? `Membre ${id}` : undefined,
     }));
-    list.unshift({ userId: null, name: 'room', detail: 'Tout le salon' });
+    list.unshift({ userId: -1, name: 'assistant', detail: 'Assistant IA du salon' }, { userId: null, name: 'room', detail: 'Tout le salon' });
     return list;
   }, [members, ownId]);
   const activeMention = !sending && !commandAnchor && !dismissed ? mentionAt(draft, caret, mentions) : null;
@@ -201,7 +194,7 @@ export default function ChatComposer({ onPublished, onAgenda, onTyping, typing, 
   const submit = async () => {
     if (!canSubmit || submitPending.current) return;
     if (attachment && command && !documentCommands.has(command.name)) {
-      setError('Utilise /ask, /resume ou /solve avec cette pièce jointe.');
+      setError('Mentionne @assistant pour lui adresser cette pièce jointe.');
       return;
     }
     submitPending.current = true;
@@ -329,8 +322,8 @@ export default function ChatComposer({ onPublished, onAgenda, onTyping, typing, 
                 <CloseIcon fontSize="small" />
               </IconButton>
               <Box sx={{ width: '100%', display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center' }}>
-                <Button size="small" disabled={sending} onClick={() => selectCommand('/resume')}>Résumer le fichier</Button>
-                <Button size="small" disabled={sending} onClick={() => selectCommand('/ask')}>Analyser / questionner</Button>
+                <Button size="small" disabled={sending} onClick={() => selectCommand('@assistant Résume ce document.')}>Résumer le fichier</Button>
+                <Button size="small" disabled={sending} onClick={() => selectCommand('@assistant')}>Analyser / questionner</Button>
                 <Typography variant="caption" sx={{ color: chatColors.muted }}>Extraction locale puis contrôle LinGuard avant l’IA.</Typography>
               </Box>
             </Box>
@@ -343,9 +336,9 @@ export default function ChatComposer({ onPublished, onAgenda, onTyping, typing, 
             fullWidth
             size="small"
             inputRef={textInput}
-            placeholder={attachment ? 'Ajouter une question ou choisir Résumer le fichier…' : 'Écrire un message…'}
+            placeholder={attachment ? 'Ajouter une question ou choisir Résumer le fichier…' : 'Écrire un message… @ pour choisir un destinataire'}
             error={tooLong}
-            helperText={tooLong ? 'Le message dépasse la limite de 4 000 caractères.' : attachment && command?.name === '/resume' ? 'Résumer le document joint après son extraction locale' : command?.description}
+            helperText={tooLong ? 'Le message dépasse la limite de 4 000 caractères.' : attachment && draft.startsWith('@assistant Résume') ? 'Résumer le document joint après son extraction locale' : command?.description}
             onChange={(event) => changeDraft(event.target.value, event.target.selectionStart)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
@@ -455,7 +448,7 @@ export default function ChatComposer({ onPublished, onAgenda, onTyping, typing, 
             <MenuItem key={entry.name} disabled={Boolean(attachment) && !documentCommands.has(entry.name)} onClick={() => selectCommand(entry.name)}>
               <ListItemText
                 primary={entry.name}
-                secondary={attachment && entry.name === '/resume' ? 'Résumer le document joint' : entry.description}
+                secondary={attachment && entry.name === '@assistant Résume' ? 'Résumer le document joint' : entry.description}
                 slotProps={{ primary: { sx: { fontWeight: 720, color: chatColors.accent } } }}
               />
             </MenuItem>

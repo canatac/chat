@@ -306,5 +306,5 @@ export function mountRoomAdmin(app: Express, config: Config, directory: RoomDire
     res.status(204).end();
   });
 
-  return { auth, resolveAccount };
+  return { auth, resolveAccount, manageRoom };
 }

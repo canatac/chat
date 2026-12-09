@@ -138,7 +138,7 @@ test('chat : conserve la cause précise, affiche la bonne étape et partage la v
   const login = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Alice', password: 'motdepasse1' }) });
   const { token } = await login.json() as { token: string };
   const headers = { Authorization: 'Bearer ' + token };
-  const body = new FormData(); body.append('file', new Blob(['%PDF-test']), 'scan.pdf'); body.append('message', '/resume');
+  const body = new FormData(); body.append('file', new Blob(['%PDF-test']), 'scan.pdf'); body.append('message', '@assistant Résume');
   const upload = await fetch(base + '/api/files', { method: 'POST', headers, body });
   const { file } = await upload.json() as { file: { id: number } };
   for (let i = 0; i < 100 && !ctx.db.listMessages(50).some(({ content }) => content.includes('Extraction du document — Réponse du service invalide')); i++) await delay(20);

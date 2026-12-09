@@ -3,6 +3,8 @@ import type { AgendaAssistantResponse, Meeting, MeetingInput, MeetingResponse } 
 import type { MessageReceipt, UnreadMessages } from './types';
 import type { SecurityPolicy, SecurityState } from './types';
 import type { DocumentServiceHealth } from './types';
+import type { MiniAppSummary, MiniAppDetail, MiniAppAnswers } from './types';
+import type { RoomApiToken } from './types';
 
 interface FileListRequest {
   query: string;
@@ -101,7 +103,34 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+async function miniAppDownload(id: string, kind: 'page' | 'export', signal?: AbortSignal): Promise<Response> {
+  const response = await fetch(`/api/mini-apps/${encodeURIComponent(id)}/${kind}`, { headers: sessionHeaders(), signal });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as { error?: string };
+    throw new ApiError(body.error ?? 'Mini-app indisponible.', response.status);
+  }
+  return response;
+}
+
 export const api = {
+  miniApps: {
+    importZip: (file: File, ttlHours: number) => {
+      const body = new FormData(); body.append('file', file); body.append('ttlHours', String(ttlHours));
+      return req<{ app: MiniAppSummary }>('/api/mini-apps/import-zip', { method: 'POST', body });
+    },
+    startTest: (id: string, javascript: boolean) => req<{ ticket: string; url: string; expiresAt: number; javascript: boolean }>(`/api/mini-apps/${encodeURIComponent(id)}/test/start`, { method: 'POST', body: JSON.stringify({ javascript, origin: location.origin }) }),
+    stopTest: (id: string, ticket: string) => req<void>(`/api/mini-apps/${encodeURIComponent(id)}/test/stop`, { method: 'POST', body: JSON.stringify({ ticket }) }),
+    list: (signal?: AbortSignal) => req<{ apps: MiniAppSummary[]; defaultTtlHours: number }>('/api/mini-apps', { signal }),
+    get: (id: string, signal?: AbortSignal) => req<MiniAppDetail>('/api/mini-apps/' + encodeURIComponent(id), { signal }),
+    generate: (prompt: string, ttlHours: number) => req<{ app?: MiniAppSummary; question?: string }>('/api/mini-apps/generate', { method: 'POST', body: JSON.stringify({ prompt, ttlHours }) }),
+    respond: (id: string, answers: MiniAppAnswers) => req<MiniAppDetail>(`/api/mini-apps/${encodeURIComponent(id)}/response`, { method: 'PUT', body: JSON.stringify({ answers }) }),
+    close: (id: string, slotId?: string) => req<MiniAppDetail>(`/api/mini-apps/${encodeURIComponent(id)}/close`, { method: 'POST', body: JSON.stringify(slotId ? { slotId } : {}) }),
+    renew: (id: string, ttlHours: number) => req<MiniAppDetail>(`/api/mini-apps/${encodeURIComponent(id)}/renew`, { method: 'POST', body: JSON.stringify({ ttlHours }) }),
+    delete: (id: string) => req<void>(`/api/mini-apps/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    page: async (id: string, signal?: AbortSignal) => (await miniAppDownload(id, 'page', signal)).text(),
+    export: async (id: string) => (await miniAppDownload(id, 'export')).blob(),
+    agenda: (id: string) => req<{ title: string; agenda: string; startsAt: number; timeZone: string; durationMinutes: number; participantIds: number[] }>(`/api/mini-apps/${encodeURIComponent(id)}/agenda-draft`),
+  },
   security: {
     get: (signal?: AbortSignal) => req<SecurityState>('/api/security', { signal }),
     check: () => req<{ health: SecurityState['health'] }>('/api/security/check', { method: 'POST' }),
@@ -133,6 +162,9 @@ export const api = {
     }),
   me: (signal?: AbortSignal) => req<RoomSession>('/api/me', { signal }),
   rooms: {
+    apiTokens: (roomId: number, signal?: AbortSignal) => req<{ tokens: RoomApiToken[] }>(`/api/rooms/${roomId}/api-tokens`, { signal }),
+    createApiToken: (roomId: number, name: string, expiresInDays: number) => req<{ token: string; integration: RoomApiToken }>(`/api/rooms/${roomId}/api-tokens`, { method: 'POST', body: JSON.stringify({ name, expiresInDays }) }),
+    revokeApiToken: (roomId: number, tokenId: string) => req<void>(`/api/rooms/${roomId}/api-tokens/${encodeURIComponent(tokenId)}`, { method: 'DELETE' }),
     list: (signal: AbortSignal) => req<{ rooms: Room[] }>('/api/rooms', { signal }),
     create: (name: string) => req<{ room: Room }>('/api/rooms', { method: 'POST', body: JSON.stringify({ name }) }),
     rename: (id: number, name: string) => req<{ room: Room }>('/api/rooms/' + id, { method: 'PATCH', body: JSON.stringify({ name }) }),
@@ -258,6 +290,12 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(recordingId ? { recordingId } : {}),
       }),
+    assistant: (callId: number, enabled: boolean) => req<{ call: CallInfo }>(`/api/calls/${callId}/assistant`, { method: 'POST', body: JSON.stringify({ enabled }) }),
+    recordingSegment: (callId: number, id: string, index: number, blob: Blob) => req<{ segments: number; bytes: number; transcribed: number }>(
+      `/api/calls/${callId}/recording/${id}/segments/${index}`, { method: 'PUT', body: blob, headers: { 'Content-Type': blob.type || 'audio/webm' }, signal: AbortSignal.timeout(120_000) }),
+    recordingStatus: (callId: number, id: string) => req<{ segments: number; transcribed: number; fileId: number | null }>(`/api/calls/${callId}/recording/${id}`),
+    recordingComplete: (callId: number, id: string, segments: number) => req<{ file: FileItem; transcriptPending: boolean; duplicate?: boolean }>(
+      `/api/calls/${callId}/recording/${id}/complete`, { method: 'POST', body: JSON.stringify({ segments }), signal: AbortSignal.timeout(900_000) }),
   },
   uploadRecording: async (callId: number, blob: Blob, filename: string, recordingId?: string) => {
     const fd = new FormData();

@@ -47,12 +47,15 @@ export class CallSession {
   private readonly handlers: CallSessionHandlers;
   private unlockCtx: AudioContext | null = null;
   private recorder: MediaRecorder | null = null;
-  private recordedChunks: Blob[] = [];
+  private recorders = new Set<MediaRecorder>();
+  private recordingTimer: number | null = null;
+  private recordingFinishing = false;
+  private onSegmentCallback: ((blob: Blob) => void) | null = null;
   private recordCtx: AudioContext | null = null;
   private recordDest: MediaStreamAudioDestinationNode | null = null;
   private mixSources = new Map<MediaStreamTrack, MediaStreamAudioSourceNode>();
   private lastMimeType = '';
-  private onStopCallback: ((blob: Blob) => void) | null = null;
+  private onStopCallback: (() => void) | null = null;
 
   constructor(ws: ChatSocket, userId: number, callId: number, handlers: CallSessionHandlers) {
     this.ws = ws;
@@ -64,7 +67,7 @@ export class CallSession {
   private unlockAudio(): void {
     try {
       if (!this.unlockCtx) this.unlockCtx = new AudioContext();
-      void this.unlockCtx.resume();
+      void this.unlockCtx.resume().catch(() => {});
       const ctx = this.unlockCtx;
       const buf = ctx.createBuffer(1, 1, 22050);
       const src = ctx.createBufferSource();
@@ -101,6 +104,17 @@ export class CallSession {
 
   hasPeer(peerId: number): boolean {
     return this.peers.has(peerId);
+  }
+
+  async audioDiagnostics() {
+    let receivedBytes = 0; let measured = false;
+    await Promise.all([...this.peers.values()].map(async ({ pc }) => {
+      try {
+        const stats = await pc.getStats(); measured = true;
+        stats.forEach((s) => { if (s.type === 'inbound-rtp' && (s.kind === 'audio' || s.mediaType === 'audio')) receivedBytes += Number(s.bytesReceived ?? 0); });
+      } catch { /* Some engines do not expose every RTC statistic. */ }
+    }));
+    return { peers: this.peers.size, connected: [...this.peers.values()].filter(({ pc }) => pc.connectionState === 'connected').length, receivedBytes, measured };
   }
 
   private sendSignal(peerId: number, data: unknown): void {
@@ -417,7 +431,7 @@ export class CallSession {
     }
   }
 
-  startRecording(onBlob: (blob: Blob) => void): void {
+  startRecording(onSegment: (blob: Blob) => void): void {
     if (this.recorder) return;
     this.lastMimeType = this.pickRecorderMimeType();
     if (!this.lastMimeType && typeof MediaRecorder !== 'undefined') {
@@ -434,33 +448,50 @@ export class CallSession {
     for (const peer of this.peers.values()) {
       for (const t of peer.audioStream.getAudioTracks()) this.attachToMix(t);
     }
-    this.recorder = new MediaRecorder(this.recordDest.stream, this.lastMimeType ? { mimeType: this.lastMimeType } : undefined);
-    this.recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) this.recordedChunks.push(e.data);
-    };
-    this.onStopCallback = onBlob;
-    this.recorder.onstop = () => {
-      const cb = this.onStopCallback;
-      this.onStopCallback = null;
-      const blob = new Blob(this.recordedChunks, { type: this.lastMimeType || 'audio/webm' });
-      this.recordedChunks = [];
-      this.recorder = null;
-      for (const t of this.mixSources.keys()) this.detachFromMix(t);
-      void this.recordCtx?.close();
-      this.recordCtx = null;
-      this.recordDest = null;
-      if (cb) cb(blob);
-    };
-    this.recorder.start(1000);
+    this.onSegmentCallback = onSegment;
+    this.recordingFinishing = false;
+    this.startRecordingSegment();
   }
 
-  stopRecordingWith(onBlob: (blob: Blob) => void): void {
-    this.onStopCallback = onBlob;
+  private startRecordingSegment(previous?: MediaRecorder): void {
+    if (!this.recordDest || this.recordingFinishing) return;
+    const chunks: Blob[] = [];
+    const recorder = new MediaRecorder(this.recordDest.stream, { ...(this.lastMimeType ? { mimeType: this.lastMimeType } : {}), audioBitsPerSecond: 64_000 });
+    this.lastMimeType = recorder.mimeType || this.lastMimeType || 'audio/webm';
+    this.recorder = recorder;
+    this.recorders.add(recorder);
+    recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+    recorder.onstart = () => {
+      // La prise suivante démarre avant l'arrêt de la précédente : pas de trou
+      // de capture lors du découpage, au prix d'un très bref recouvrement.
+      if (previous && previous.state !== 'inactive') previous.stop();
+      if (!this.recordingFinishing) this.recordingTimer = window.setTimeout(() => this.startRecordingSegment(recorder), 60_000);
+    };
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, { type: recorder.mimeType || this.lastMimeType });
+      if (blob.size) this.onSegmentCallback?.(blob);
+      this.recorders.delete(recorder);
+      if (this.recordingFinishing && this.recorders.size === 0) {
+        this.recorder = null;
+        for (const track of this.mixSources.keys()) this.detachFromMix(track);
+        void this.recordCtx?.close(); this.recordCtx = null; this.recordDest = null;
+        this.onSegmentCallback = null;
+        const cb = this.onStopCallback; this.onStopCallback = null; cb?.();
+      }
+    };
+    recorder.start();
+  }
+
+  stopRecordingWith(onComplete: () => void): void {
+    this.onStopCallback = onComplete;
     this.stopRecording();
   }
 
   stopRecording(): void {
-    if (this.recorder && this.recorder.state !== 'inactive') this.recorder.stop();
+    this.recordingFinishing = true;
+    if (this.recordingTimer !== null) window.clearTimeout(this.recordingTimer);
+    this.recordingTimer = null;
+    for (const recorder of this.recorders) if (recorder.state !== 'inactive') recorder.stop();
     this.recorder = null;
   }
 

@@ -4,7 +4,7 @@ export const positiveId = z.number().int().positive().safe();
 export const mentionHints = z.array(z.object({
   start: z.number().int().min(0).max(3999),
   end: z.number().int().min(1).max(4000),
-  userId: positiveId.nullable(),
+  userId: positiveId.or(z.literal(-1)).nullable(),
 })).max(1334);
 
 export type Mention = z.infer<typeof mentionHints>[number];

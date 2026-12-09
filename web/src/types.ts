@@ -1,4 +1,20 @@
 export type Role = 'superadmin' | 'admin' | 'member';
+export interface RoomApiToken { id: string; name: string; prefix: string; roomId: number; createdBy: number; createdAt: number; expiresAt: number; revokedAt: number | null; lastUsedAt: number | null; scopes: string[] }
+
+export interface MiniAppSummary {
+  id: string; kind: 'site' | 'form' | 'availability' | 'zip-site'; title: string; description: string; creatorId: number;
+  createdAt: number; expiresAt: number; state: 'active' | 'closed' | 'expired' | 'deleted'; responseCount: number;
+}
+export type MiniAppAnswers = Record<string, string | string[] | number | null>;
+export interface MiniAppQuestion { id: string; label: string; type: 'text' | 'long-text' | 'single-choice' | 'multiple-choice' | 'date' | 'number'; required: boolean; options: string[] }
+export interface MiniAppSlot { id: string; startsAt: number; durationMinutes: number }
+export interface MiniAppDetail {
+  app: MiniAppSummary;
+  spec: { kind: MiniAppSummary['kind']; title: string; description: string; accent: string; questions?: MiniAppQuestion[]; slots?: MiniAppSlot[]; timeZone?: string; archive?: { entryPoint: string; files: number; bytes: number } };
+  canManage: boolean; ownAnswers: MiniAppAnswers | null;
+  results: { selectedSlot: string | null; slots: (MiniAppSlot & { yes: number; maybe: number; no: number })[];
+    responses: { userId: number; name: string; answers: MiniAppAnswers; updatedAt: number }[] };
+}
 
 export interface User {
   id: number;
@@ -49,6 +65,7 @@ export interface Message {
   createdAt: string;
   user: User;
   files: MessageFile[];
+  apps?: MiniAppSummary[];
   mentions?: Mention[];
 }
 
@@ -219,6 +236,7 @@ export interface CallInfo {
   participants: CallParticipant[];
   active: boolean;
   recording: CallRecording | null;
+  assistantEnabled?: boolean;
 }
 
 export type MeetingResponse = 'pending' | 'accepted' | 'tentative' | 'declined';

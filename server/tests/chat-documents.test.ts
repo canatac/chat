@@ -94,7 +94,7 @@ async function fixture(t: TestContext) {
     release: () => { release?.(); }, calls: () => tikaCalls };
 }
 
-test('chat : /resume multipart attend l’OCR et résume le document complet, avec états en direct', async (t) => {
+test('chat : @assistant Résume multipart attend l’OCR et résume le document complet, avec états en direct', async (t) => {
   const f = await fixture(t);
   const ws = new WebSocket(f.base.replace('http:', 'ws:') + '/ws?token=' + f.token);
   const events: { type: string; file?: { id: number; analysis: { status: string } } }[] = [];
@@ -103,7 +103,7 @@ test('chat : /resume multipart attend l’OCR et résume le document complet, av
   await f.api('/messages', 'POST', { content: 'HISTORIQUE_SANS_RAPPORT' });
   f.ocr('Début du document. ' + 'Texte détaillé. '.repeat(300) + 'FIN_DOCUMENT_24680');
   f.hold();
-  const uploaded = await f.upload('scan.pdf', '%PDF-test', '/resume');
+  const uploaded = await f.upload('scan.pdf', '%PDF-test', '@assistant Résume');
   assert.equal(uploaded.status, 201);
   const { file } = await uploaded.json() as { file: { id: number } };
   await until(f.calls);
@@ -111,15 +111,15 @@ test('chat : /resume multipart attend l’OCR et résume le document complet, av
   f.release(); await f.response(1);
   const prompt = f.sent[0].messages.find(({ role }) => role === 'user')!.content;
   assert.match(prompt, /scan\.pdf/); assert.match(prompt, /FIN_DOCUMENT_24680/);
-  assert.match(prompt, /Résume les documents joints/);
+  assert.match(prompt, /Pour un résumé/);
   assert.doesNotMatch(prompt, /HISTORIQUE_SANS_RAPPORT|50 derniers messages/);
   await until(() => events.some((event) => event.type === 'documentAnalysis' && event.file?.id === file.id && event.file.analysis.status === 'ready'));
   assert.ok(events.some((event) => event.file?.id === file.id && event.file.analysis.status === 'processing'));
 });
 
-test('chat : /ask multipart utilise le fichier même sans correspondance avec les mots de la question', async (t) => {
+test('chat : @assistant multipart utilise le fichier même sans correspondance avec les mots de la question', async (t) => {
   const f = await fixture(t);
-  const uploaded = await f.upload('mesure.txt', 'XYZZY_13579 — constante technique exclusive.', '/ask Que vois-tu ?');
+  const uploaded = await f.upload('mesure.txt', 'XYZZY_13579 — constante technique exclusive.', '@assistant Que vois-tu ?');
   assert.equal(uploaded.status, 201); await f.response(1);
   const prompt = f.sent[0].messages.find(({ role }) => role === 'user')!.content;
   assert.match(prompt, /XYZZY_13579/); assert.match(prompt, /Que vois-tu \?/);
@@ -128,7 +128,7 @@ test('chat : /ask multipart utilise le fichier même sans correspondance avec le
 
 test('chat : un arrêt pendant l’OCR annule la demande avant la fermeture de SQLite', async (t) => {
   const f = await fixture(t); f.hold();
-  assert.equal((await f.upload('attente.pdf', '%PDF-test', '/resume')).status, 201);
+  assert.equal((await f.upload('attente.pdf', '%PDF-test', '@assistant Résume')).status, 201);
   await until(f.calls);
   await f.stop();
   assert.equal(f.sent.length, 0);
@@ -139,7 +139,7 @@ test('chat : réutilise un document déjà publié, conserve son origine et cibl
   const uploaded = await f.upload('cible.txt', 'CONTENU_CIBLE_ABC');
   const original = await uploaded.json() as { file: { id: number }; message: { id: number } };
   await f.upload('autre.txt', 'CONTENU_AUTRE_NE_PAS_ENVOYER', '', false);
-  const res = await f.api('/messages', 'POST', { content: '/resume', fileIds: [original.file.id, original.file.id] });
+  const res = await f.api('/messages', 'POST', { content: '@assistant Résume', fileIds: [original.file.id, original.file.id] });
   assert.equal(res.status, 201);
   const { message } = await res.json() as { message: { id: number; files: { id: number }[] } };
   assert.deepEqual(message.files.map(({ id }) => id), [original.file.id]);
@@ -155,7 +155,7 @@ test('chat : réutilise un document déjà publié, conserve son origine et cibl
 
 test('chat : refuse une extraction partielle sans résumé de remplacement ni appel au fournisseur', async (t) => {
   const f = await fixture(t); f.partial();
-  const uploaded = await f.upload('partiel.pdf', '%PDF-test', '/resume');
+  const uploaded = await f.upload('partiel.pdf', '%PDF-test', '@assistant Résume');
   const { file } = await uploaded.json() as { file: { id: number } };
   await until(() => f.ctx.db.listMessages(50).some(({ content }) => /Analyse incomplète/.test(content)));
   assert.equal(f.sent.length, 0);
@@ -170,41 +170,42 @@ test('chat : le budget cumulé des documents sélectionnés bloque sans troncatu
     assert.equal(uploaded.status, 201);
     ids.push((await uploaded.json() as { file: { id: number } }).file.id);
   }
-  await f.api('/messages', 'POST', { content: '/resume', fileIds: ids });
+  await f.api('/messages', 'POST', { content: '@assistant Résume', fileIds: ids });
   await until(() => f.ctx.db.listMessages(50).some(({ content }) => /dépassent 200 000 caractères/.test(content)));
   assert.equal(f.sent.length, 0);
 });
 
 test('chat : le document ciblé passe par LinGuard, le choix de masquage peut être mémorisé', async (t) => {
   const f = await fixture(t);
-  const uploaded = await f.upload('coordonnees.txt', 'Élodie, contact : ' + pii, '/ask');
+  const uploaded = await f.upload('coordonnees.txt', 'Élodie, contact : ' + pii, '@assistant');
   const { file } = await uploaded.json() as { file: { id: number } };
   await until(() => f.ctx.db.listMessages(50).some(({ content }) => /politique MaelGard bloque/.test(content)));
   assert.equal(f.sent.length, 0);
   let state = await (await f.api('/security')).json() as { policy: { version: number; modelErrors: string }; reviews: { id: string; sources: { kind: string; count: number }[] }[] };
   assert.equal((await f.api('/security/policy', 'PUT', { ...state.policy, detection: 'ask' })).status, 200);
-  await f.api('/messages', 'POST', { content: '/resume', fileIds: [file.id] });
+  await f.api('/messages', 'POST', { content: '@assistant Résume', fileIds: [file.id] });
   state = await until(async () => (await (await f.api('/security')).json()) as typeof state, (value) => value.reviews.length > 0);
   assert.deepEqual(state.reviews[0].sources, [{ kind: 'documents', count: 1 }]);
   assert.equal((await f.api('/security/reviews/' + state.reviews[0].id, 'POST', { action: 'anonymize', remember: true })).status, 204);
   await f.response(1);
-  await f.api('/messages', 'POST', { content: '/ask Lis ce document', fileIds: [file.id] }); await f.response(2);
+  await f.api('/messages', 'POST', { content: '@assistant Lis ce document', fileIds: [file.id] }); await f.response(2);
   for (const value of f.sent) { assert.doesNotMatch(JSON.stringify(value), /personne@example\.test/); assert.match(JSON.stringify(value), /\[EMAIL\]/); }
   assert.ok(f.analyzed.some((texts) => texts.some((text) => text.includes(pii))));
 });
 
-test('chat : garde /resume sans document et rejette les références invalides ou les commandes incompatibles', async (t) => {
+test('chat : garde @assistant Résume sans document et rejette les références invalides ou les commandes incompatibles', async (t) => {
   const f = await fixture(t);
   await f.api('/messages', 'POST', { content: 'Décision de la conversation : LIVRAISON_JEUDI' });
-  await f.api('/messages', 'POST', { content: '/resume' }); await f.response(1);
+  await f.api('/messages', 'POST', { content: '@assistant Résume' }); await f.response(1);
   assert.match(JSON.stringify(f.sent[0]), /LIVRAISON_JEUDI/);
-  assert.match(JSON.stringify(f.sent[0]), /50 derniers messages/);
-  assert.equal((await f.api('/messages', 'POST', { content: '/ask', fileIds: [99999] })).status, 404);
-  assert.equal((await f.api('/messages', 'POST', { content: '/ask', fileIds: [1, 2, 3, 4, 5] })).status, 400);
-  const invalid = await f.upload('refuse.txt', 'bonjour', '/lien https://example.test/media.mp3');
-  assert.equal(invalid.status, 400);
-  assert.equal(f.ctx.db.listFiles(100).length, 0);
-  assert.deepEqual(fs.readdirSync(path.join(f.root, 'uploads')), []);
+  assert.match(JSON.stringify(f.sent[0]), /Contexte de la chatroom/);
+  assert.equal((await f.api('/messages', 'POST', { content: '@assistant', fileIds: [99999] })).status, 404);
+  assert.equal((await f.api('/messages', 'POST', { content: '@assistant', fileIds: [1, 2, 3, 4, 5] })).status, 400);
+  const retired = await f.upload('refuse.txt', 'bonjour', '/ask test');
+  assert.equal(retired.status, 201);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(f.sent.length, 1, 'une ancienne commande / ne déclenche pas le fournisseur');
+
 });
 
 test('chat : les références sont résolues dans le salon courant et ne donnent pas accès à un autre salon', async (t) => {
@@ -217,8 +218,8 @@ test('chat : les références sont résolues dans le salon courant et ne donnent
   const secret = await fetch(f.base + '/api/files', { method: 'POST', headers: { Authorization: 'Bearer ' + bob.token }, body });
   const other = await secret.json() as { file: { id: number } };
   assert.equal(other.file.id, own.file.id, 'identifiants locaux aux salons');
-  assert.equal((await f.request('/messages', f.token, 'POST', { content: '/resume', fileIds: [other.file.id] }, bob.roomId)).status, 403);
-  assert.equal((await f.api('/messages', 'POST', { content: '/resume', fileIds: [own.file.id] })).status, 201);
+  assert.equal((await f.request('/messages', f.token, 'POST', { content: '@assistant Résume', fileIds: [other.file.id] }, bob.roomId)).status, 403);
+  assert.equal((await f.api('/messages', 'POST', { content: '@assistant Résume', fileIds: [own.file.id] })).status, 201);
   await f.response(1);
   assert.match(JSON.stringify(f.sent[0]), /CONTENU_DU_SALON_ALICE/);
   assert.doesNotMatch(JSON.stringify(f.sent[0]), /SECRET_SALON_BOB/);

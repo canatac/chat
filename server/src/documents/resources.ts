@@ -48,8 +48,10 @@ export class FileResources {
     finally { if (fd !== undefined) fs.closeSync(fd); release(); }
   }
 
-  upload(directory: string, maxMb: number): RequestHandler {
+  upload(directory: string, maxMb: number, options: { timeoutMs?: number } = {}): RequestHandler {
     const maxBytes = maxMb * MiB;
+    const timeoutMs = options.timeoutMs ?? 60_000;
+    const timeoutMessage = `Délai de dépôt de ${Math.ceil(timeoutMs / 60_000)} minute(s) dépassé. Réessayer l’envoi.`;
     const signals = new WeakMap<object, AbortSignal>();
     const storage: multer.StorageEngine = {
       _handleFile: (req, file, cb) => {
@@ -65,7 +67,7 @@ export class FileResources {
           cb(null, { path: target, destination: directory, filename, size });
         }, (error) => {
           fs.rmSync(target, { force: true });
-          cb(signal.aborted ? new DocumentError(408, 'Dépôt interrompu ou délai de 60 secondes dépassé.') : error);
+          cb(signal.aborted ? new DocumentError(408, timeoutMessage) : error);
         });
       },
       _removeFile: (_req, file, cb) => { fs.rm(file.path, { force: true }, cb); },
@@ -83,9 +85,9 @@ export class FileResources {
       const onAbort = () => { abort.abort(); release(); };
       const timer = setTimeout(() => {
         abort.abort();
-        if (!res.headersSent) res.status(408).json({ error: 'Délai de dépôt de 60 secondes dépassé.' });
+        if (!res.headersSent) res.status(408).json({ error: timeoutMessage });
         req.destroy();
-      }, 60_000);
+      }, timeoutMs);
       timer.unref();
       req.once('aborted', onAbort);
       const cleanup = () => { clearTimeout(timer); req.off('aborted', onAbort); res.off('close', cleanup); release(); };
@@ -96,7 +98,11 @@ export class FileResources {
         if (!error) { next(); return; }
         const status = error instanceof DocumentError ? error.statusCode : error instanceof multer.MulterError ? 413 : 500;
         if (status === 429) res.setHeader('Retry-After', '5');
-        res.status(status).json({ error: error instanceof DocumentError ? error.message : error instanceof multer.MulterError ? `Dépôt limité à un fichier de ${maxMb} Mio et des champs de 16 Kio.` : 'Impossible d’enregistrer le fichier.' });
+        const message = error instanceof DocumentError ? error.message : error instanceof multer.MulterError
+          ? error.code === 'LIMIT_FILE_SIZE' ? `Fichier limité à ${maxMb} Mio.`
+            : error.code === 'LIMIT_FIELD_VALUE' ? 'Un champ textuel dépasse 16 Kio. Réduire ce champ.'
+              : 'Déposer un seul fichier par envoi avec 12 champs maximum.' : 'Impossible d’enregistrer le fichier.';
+        res.status(status).json({ error: message });
       });
     };
   }

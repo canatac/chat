@@ -9,6 +9,7 @@ import PhoneIcon from '@mui/icons-material/Phone';
 import VolumeOffOutlinedIcon from '@mui/icons-material/VolumeOffOutlined';
 import VolumeUpOutlinedIcon from '@mui/icons-material/VolumeUpOutlined';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
+import AppsOutlinedIcon from '@mui/icons-material/AppsOutlined';
 import { Avatar, Badge, Box, Button, ButtonBase, Divider, ListItemIcon, Menu, MenuItem, Tooltip, Typography } from '@mui/material';
 import { useState } from 'react';
 import { chatColors } from '../theme';
@@ -34,6 +35,7 @@ interface Props {
   onCall: () => void;
   onAgenda: () => void;
   onDocuments: () => void;
+  onMiniApps: () => void;
   onNotifications: () => void;
   onAdmin: () => void;
   onStats: () => void;
@@ -67,7 +69,7 @@ const actionStyle = {
 };
 
 export default function ChatHeader({
-  roomName, user, users, onlineIds, connection, hasCall, onCall, onDocuments, onAdmin, onStats, onSecurity, onLogout,
+  roomName, user, users, onlineIds, connection, hasCall, onCall, onDocuments, onMiniApps, onAdmin, onStats, onSecurity, onLogout,
   pendingInvitations, agendaOpen, onAgenda, unreadNotifications, notificationsOpen, onNotifications,
   ringtoneActive, onRingtoneToggle, onRingtoneTest,
 }: Props) {
@@ -142,6 +144,11 @@ export default function ChatHeader({
               <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>Documents</Box>
             </Button>
           </Tooltip>
+          <Tooltip title="Mini-apps temporaires">
+            <Button aria-label="Mini-apps temporaires" onClick={onMiniApps} sx={{ ...actionStyle, display: { xs: 'none', sm: 'inline-flex' } }}>
+              <AppsOutlinedIcon fontSize="small" /><Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>Mini-apps</Box>
+            </Button>
+          </Tooltip>
           <Tooltip title="Notifications">
             <Button aria-label={notificationLabel} aria-expanded={notificationsOpen} aria-haspopup="dialog" onClick={onNotifications} sx={actionStyle}>
               <Badge badgeContent={unreadNotifications} max={99} color="error" aria-hidden="true">
@@ -188,6 +195,7 @@ export default function ChatHeader({
         >
           <Typography noWrap sx={{ px: 2, py: 1, fontWeight: 700, color: chatColors.ink }}>{user.name}</Typography>
           <Divider sx={{ mb: 0.5 }} />
+          <MenuItem onClick={() => { closeAccount(); onMiniApps(); }} sx={{ display: { xs: 'flex', sm: 'none' }, minHeight: 44 }}><ListItemIcon><AppsOutlinedIcon fontSize="small" /></ListItemIcon>Mini-apps temporaires</MenuItem>
           <MenuItem onClick={() => { closeAccount(); onRingtoneToggle(); }} sx={{ whiteSpace: 'normal', minHeight: 44 }}>
             <ListItemIcon>{ringtoneActive ? <VolumeOffOutlinedIcon fontSize="small" /> : <VolumeUpOutlinedIcon fontSize="small" />}</ListItemIcon>
             {ringtoneActive ? 'Couper la sonnerie des appels' : 'Activer la sonnerie des appels'}
