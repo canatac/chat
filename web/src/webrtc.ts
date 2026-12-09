@@ -67,7 +67,7 @@ export class CallSession {
   private unlockAudio(): void {
     try {
       if (!this.unlockCtx) this.unlockCtx = new AudioContext();
-      void this.unlockCtx.resume();
+      void this.unlockCtx.resume().catch(() => {});
       const ctx = this.unlockCtx;
       const buf = ctx.createBuffer(1, 1, 22050);
       const src = ctx.createBufferSource();
@@ -104,6 +104,17 @@ export class CallSession {
 
   hasPeer(peerId: number): boolean {
     return this.peers.has(peerId);
+  }
+
+  async audioDiagnostics() {
+    let receivedBytes = 0; let measured = false;
+    await Promise.all([...this.peers.values()].map(async ({ pc }) => {
+      try {
+        const stats = await pc.getStats(); measured = true;
+        stats.forEach((s) => { if (s.type === 'inbound-rtp' && (s.kind === 'audio' || s.mediaType === 'audio')) receivedBytes += Number(s.bytesReceived ?? 0); });
+      } catch { /* Some engines do not expose every RTC statistic. */ }
+    }));
+    return { peers: this.peers.size, connected: [...this.peers.values()].filter(({ pc }) => pc.connectionState === 'connected').length, receivedBytes, measured };
   }
 
   private sendSignal(peerId: number, data: unknown): void {

@@ -39,6 +39,9 @@ import type { ChatSocket } from '../ws';
 import CallVideo from './CallVideo';
 import { RecordingUpload, type RecordingProgress } from '../recordingUpload';
 import MeetingParticipantsDialog from './MeetingParticipantsDialog';
+import { CallAudioPlayback, type PeerAudioIssue } from '../callAudioPlayback';
+import { callCapabilities, mediaError as normalizeMediaError, requireCallSupport } from '../callCapabilities';
+import RemoteCallAudio from './RemoteCallAudio';
 
 interface Props {
   open: boolean;
@@ -68,24 +71,6 @@ interface PeerVideo {
 
 type RecStatus = 'idle' | 'recording' | 'uploading' | 'done' | 'error';
 
-function normalizeMediaError(err: unknown): Error {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (/not allowed|permission|denied/i.test(msg)) {
-    return new Error(
-      'Micro/caméra refusé par le navigateur. Autorise le micro pour ce site (icône 🔒 dans la barre d\'adresse), puis réessaie.',
-    );
-  }
-  if (/secure context|insecure|not allowed by the user agent/i.test(msg)) {
-    return new Error(
-      'Contexte non sécurisé : ouvre l\'app en HTTPS (https://…) ou via http://localhost:4000 (tunnel SSH).',
-    );
-  }
-  if (/notfound|notreadable/i.test(msg)) {
-    return new Error('Aucun micro/caméra détecté sur cet appareil.');
-  }
-  return err instanceof Error ? err : new Error(msg);
-}
-
 export default function CallDialog({ open, onClose, user, users, socket, call, requestedMeeting, agendaRevision, onRead, onCallChange, chat }: Props) {
   const [title, setTitle] = useState('');
   const [joined, setJoined] = useState(false);
@@ -95,10 +80,12 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
   const [peerAudios, setPeerAudios] = useState<PeerAudio[]>([]);
   const [peerVideos, setPeerVideos] = useState<PeerVideo[]>([]);
   const [peerStates, setPeerStates] = useState<Record<number, string>>({});
-  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [audioIssues, setAudioIssues] = useState<PeerAudioIssue[]>([]);
+  const [playback] = useState(() => new CallAudioPlayback(setAudioIssues));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [audioCheck, setAudioCheck] = useState<string | null>(null);
   const [recStatus, setRecStatus] = useState<RecStatus>('idle');
   const [meetingDetails, setMeetingDetails] = useState<Meeting>();
   const [managingParticipants, setManagingParticipants] = useState(false);
@@ -111,7 +98,6 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
   const uploadRef = useRef<RecordingUpload | null>(null);
   const startedTakeRef = useRef<string | null>(null);
   const sessionRef = useRef<CallSession | null>(null);
-  const audioElsRef = useRef<Map<number, HTMLAudioElement>>(new Map());
   const localRecordingIdRef = useRef<string | null>(null);
   const removalVersion = useRef(0);
 
@@ -171,6 +157,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
       const version = removalVersion.current;
       let stream: MediaStream | undefined;
       try {
+        requireCallSupport();
         stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         await loadIceServers();
         const result = isStart ? await api.calls.start(meeting?.title ?? title.trim(), meetingId ?? undefined)
@@ -220,17 +207,17 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
     sessionRef.current = null;
     const sending = finalizeRecording(session);
     session.leave();
-    audioElsRef.current.clear();
+    playback.clear();
     setJoined(false);
     setMuted(false);
     setPeerAudios([]);
     setPeerVideos([]);
     setPeerStates({});
+    setAudioCheck(null);
     setSharing(false);
     setCamera(false);
-    setAudioBlocked(false);
     if (!sending) setRecStatus((status) => ['uploading', 'error', 'done'].includes(status) ? status : 'idle');
-  }, [finalizeRecording]);
+  }, [finalizeRecording, playback]);
 
   useEffect(() => {
     return socket?.onMessage((event) => {
@@ -290,15 +277,14 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
     };
   }, []);
 
-  const playAllAudio = useCallback(() => {
-    let blocked = false;
-    for (const el of audioElsRef.current.values()) {
-      el.muted = false;
-      const p = el.play();
-      if (p) p.catch(() => (blocked = true));
-    }
-    setAudioBlocked(blocked);
-  }, []);
+  useEffect(() => {
+    if (!joined) return;
+    const activate = () => playback.retryInterrupted();
+    const returned = () => { if (document.visibilityState === 'visible') activate(); };
+    window.addEventListener('click', activate, true); window.addEventListener('keydown', activate, true);
+    document.addEventListener('visibilitychange', returned);
+    return () => { window.removeEventListener('click', activate, true); window.removeEventListener('keydown', activate, true); document.removeEventListener('visibilitychange', returned); };
+  }, [joined, playback]);
 
   const leave = async () => {
     const id = sessionRef.current?.callId ?? call?.id;
@@ -370,7 +356,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
     } else {
       if (uploadRef.current && ['uploading', 'error'].includes(recStatus)) { setError('Terminer ou réessayer l’envoi de la prise précédente avant un nouvel enregistrement.'); return; }
       if (typeof MediaRecorder === 'undefined') {
-        setError('Enregistrement non supporté par ce navigateur (MediaRecorder indisponible). Essaie Safari ou Chrome.');
+        setError('L’enregistrement audio n’est pas disponible dans ce navigateur. Utilise une version récente de Safari, Chrome, Edge ou Firefox.');
         return;
       }
       api.calls
@@ -426,6 +412,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
 
   return (
     <>
+    {peerAudios.map((pa) => <RemoteCallAudio key={pa.peerId} peerId={pa.peerId} stream={pa.stream} playback={playback} />)}
     <Dialog open={open} onClose={closeDialog} fullWidth maxWidth={joined ? "xl" : "md"} fullScreen={expanded} keepMounted
       slotProps={{ paper: { ref: paper, sx: { m: expanded ? 0 : { xs: 1, sm: 3 }, width: expanded ? '100%' : { xs: 'calc(100% - 16px)', sm: '100%' }, height: joined ? expanded ? '100dvh' : 'calc(100dvh - 48px)' : undefined, maxHeight: expanded ? '100dvh' : undefined } } }}>
       <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, overflowWrap: 'anywhere' }}>
@@ -454,17 +441,17 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
         )}
         {differentCall && <Alert severity="info">Un autre appel est déjà en cours dans ce salon.</Alert>}
         {!differentCall && meeting && !meeting.canEnter && <Alert severity="info">Cet appel est réservé aux participants invités.</Alert>}
-        {!differentCall && audioBlocked && joined && (
+        {!differentCall && audioIssues.length > 0 && joined && (
           <Alert
             severity="warning"
             sx={{ mb: 1 }}
             action={
-              <Button color="inherit" size="small" startIcon={<SoundIcon />} onClick={playAllAudio}>
+              <Button color="inherit" size="small" startIcon={<SoundIcon />} onClick={() => void playback.resumeAll()}>
                 Activer le son
               </Button>
             }
           >
-            Lecture audio bloquée par le navigateur (autoplay).
+            {audioIssues.some((item) => item.issue === 'blocked') ? 'Le navigateur bloque la lecture sonore. Clique sur « Activer le son ».' : 'La lecture du son a été interrompue. Clique sur « Activer le son » pour la reprendre.'}
           </Alert>
         )}
         {!call && canUse && (
@@ -513,11 +500,20 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
                   {videos.map((video) => <CallVideo key={video.key} stream={video.stream} label={video.label} onExpand={() => setFocusedVideo(video.key)} />)}
                   {!videos.length && <Alert severity="info">Appel audio en cours. Le chat reste disponible à droite ; ouvrez un partage d’écran pour l’agrandir ou zoomer.</Alert>}
                 </Box>}
-                {peerAudios.map((pa) => <audio key={pa.peerId} playsInline autoPlay ref={(el) => {
-                  if (!el) return; audioElsRef.current.set(pa.peerId, el); el.muted = false;
-                  if (el.srcObject !== pa.stream) { el.srcObject = pa.stream; void el.play().catch(() => setAudioBlocked(true)); }
-                }} />)}
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Button size="small" startIcon={<SoundIcon />} onClick={() => {
+                    const session = sessionRef.current;
+                    if (!session) return;
+                    void session.audioDiagnostics().then((result) => {
+                      if (sessionRef.current !== session) return;
+                      setAudioCheck(audioIssues.length ? 'La lecture du son est bloquée ou interrompue : clique sur « Activer le son ».'
+                        : !result.peers ? 'Aucun autre participant n’a encore rejoint la liaison audio.'
+                        : !result.connected ? 'La liaison audio réseau n’est pas établie. Vérifie ta connexion ; si cela persiste, l’administrateur doit vérifier le relais réseau de l’appel.'
+                        : !result.measured ? 'Le navigateur ne fournit pas le diagnostic de réception. Vérifie le volume et la sortie audio dans les réglages du système.'
+                        : result.receivedBytes > 0 ? 'Des données audio ont été reçues. Si tu n’entends rien, vérifie le volume, le son de l’onglet et la sortie audio choisie dans les réglages du système.'
+                        : 'La connexion est établie, mais aucune donnée audio n’a encore été reçue. Vérifie le microphone de ton interlocuteur.');
+                    });
+                  }}>Vérifier le son</Button>
                   <Tooltip title={muted ? 'Activer le micro' : 'Couper le micro'}>
                     <IconButton color={muted ? 'error' : 'primary'} onClick={toggleMute}>
                       {muted ? <MicOffIcon /> : <MicIcon />}
@@ -528,10 +524,10 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
                       {camera ? <VideocamOffIcon /> : <VideocamIcon />}
                     </IconButton>
                   </Tooltip>
-                  <Tooltip title={sharing ? "Arrêter le partage d'écran" : 'Partager mon écran'}>
-                    <IconButton color={sharing ? 'error' : 'primary'} onClick={() => void toggleScreen()}>
+                  <Tooltip title={!callCapabilities().screen ? 'Partage d’écran indisponible dans ce navigateur' : sharing ? "Arrêter le partage d'écran" : 'Partager mon écran'}>
+                    <span><IconButton disabled={!callCapabilities().screen} color={sharing ? 'error' : 'primary'} onClick={() => void toggleScreen()}>
                       {sharing ? <StopScreenShareIcon /> : <ScreenShareIcon />}
-                    </IconButton>
+                    </IconButton></span>
                   </Tooltip>
                   <Tooltip title={rec ? "Arrêter l'enregistrement (partagé)" : "Enregistrer l'appel (partagé)"}>
                     <IconButton color={rec ? 'error' : 'primary'} onClick={toggleRecord}>
@@ -543,6 +539,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
                     if (call) void api.calls.assistant(call.id, checked).then(({ call }) => onCallChange(call)).catch((error) => setError(error instanceof Error ? error.message : 'Assistant indisponible.'));
                   }} />} />
                 </Box>
+                {audioCheck && <Alert severity="info" sx={{ mt: 1 }} onClose={() => setAudioCheck(null)}>{audioCheck}</Alert>}
               </>
             )}
           </>
