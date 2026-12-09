@@ -1,4 +1,5 @@
 export type Role = 'superadmin' | 'admin' | 'member';
+export interface RoomApiToken { id: string; name: string; prefix: string; roomId: number; createdBy: number; createdAt: number; expiresAt: number; revokedAt: number | null; lastUsedAt: number | null; scopes: string[] }
 
 export interface MiniAppSummary {
   id: string; kind: 'site' | 'form' | 'availability' | 'zip-site'; title: string; description: string; creatorId: number;

@@ -35,6 +35,8 @@ import { generateMiniApp } from './miniapps/generate.js';
 import { mountMiniApps } from './miniapps/routes.js';
 import { ZipSiteImporter } from './miniapps/zip-import.js';
 import { ZipSitePreview } from './miniapps/zip-preview.js';
+import { mountIntegrationApi, type NotificationRequest } from './integrations/routes.js';
+import { IntegrationError, INTEGRATION_LIMITS, type TokenRow } from './integrations/store.js';
 import { formatContext } from './llm/commands.js';
 
 export interface PublicUser {
@@ -361,6 +363,25 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       }
     }
     return msg;
+  }
+
+  function integrationNotification(token: TokenRow, body: NotificationRequest, key: string | undefined, hash: string) {
+    const previous = key ? db.integrationDelivery(token.id, key, hash) : undefined;
+    if (previous) return previous;
+    const members = directory.listMembers(roomId);
+    const requested = body.recipients === 'all' ? members.map(({ id }) => id) : body.recipients;
+    if (!requested.length || requested.length > INTEGRATION_LIMITS.recipients) throw new IntegrationError(422, 'Choisir de 1 à 100 destinataires dans ce salon.');
+    const selected = members.filter(({ id }) => requested.includes(id));
+    if (selected.length !== requested.length) throw new IntegrationError(422, 'Un destinataire ne fait pas partie de ce salon. Aucune notification n’a été envoyée.');
+    const text = `🔔 ${token.name}\n\n${body.title}\n\n${body.message}${body.url ? '\n\n' + body.url : ''}`;
+    const release = config.fileResources!.reserve(Buffer.byteLength(text) * 4 + 65536);
+    try {
+      for (const account of selected) db.ensureActor(account);
+      const recipients = new Map(selected.map(({ id }) => [id, body.recipients === 'all' ? 'room' as const : 'member' as const]));
+      const sent = db.createIntegrationMessage(token.id, key, hash, text, recipients);
+      if (sent.row && !sent.replayed) publishUserMessage({ row: sent.row, notifications: sent.notifications });
+      return { messageId: sent.messageId, notifiedUsers: sent.notifiedUsers, replayed: sent.replayed };
+    } finally { release(); }
   }
 
   function dispatchCommand(msg: SerializedMessage): void {
@@ -1699,7 +1720,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     if (file) broadcast({ type: 'documentAnalysis', file: toPublicFile(file) });
     docsChanged();
   });
-  return { app, db, broadcast, connect, onlineUserIds, activateContact, removeMember, archive, guard,
+  return { app, db, broadcast, connect, onlineUserIds, activateContact, removeMember, archive, guard, integrationNotification,
     commandsDone: async () => { await recordingSegments.close(); while (commandTasks.size) await Promise.allSettled([...commandTasks]); } };
 }
 
@@ -1729,7 +1750,7 @@ export function createServer(config: Config, dataDir: string, analyzer?: Analyze
   const app = express();
   app.post('/api/documents/batch', express.json({ limit: '1mb' }));
   app.use(express.json({ limit: '64kb' }));
-  const { auth, resolveAccount } = mountRoomAdmin(app, config, directory, {
+  const { auth, resolveAccount, manageRoom } = mountRoomAdmin(app, config, directory, {
     memberChanged(roomId, account, invitationId) {
       const runtime = runtimes.get(roomId);
       if (!runtime) return;
@@ -1754,6 +1775,9 @@ export function createServer(config: Config, dataDir: string, analyzer?: Analyze
   });
   config.miniApps!.zipPreview = zipPreview;
   app.use('/_mini-sites', zipPreview.proxy);
+
+  mountIntegrationApi(app, { directory, resources, auth, manageRoom,
+    send: (roomId, token, body, key, hash) => runtimeFor(roomId).integrationNotification(token, body, key, hash) });
 
   app.use((req, res, next) => {
     if (!req.path.startsWith('/api/')) {

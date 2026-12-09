@@ -11,6 +11,7 @@ import { api, invitationUrl, openRoom } from '../api';
 import { chatColors } from '../theme';
 import type { Role, Room, RoomInvitation, RoomMember, User } from '../types';
 import InvitationLink from './InvitationLink';
+import RoomApiTokens from './RoomApiTokens';
 
 const roles: Record<Role, string> = { superadmin: 'Superadmin', admin: 'Admin', member: 'Membre' };
 const dateFormat = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' });
@@ -322,6 +323,7 @@ export default function RoomAdminDialog({ user, rooms, currentRoomId, onClose, o
             {loading && <CircularProgress size={25} aria-label="Chargement du salon" />}
             {room && !loading && (
               <>
+                <RoomApiTokens key={room.id} roomId={room.id} archived={room.archivedAt !== null} />
                 {room.archivedAt === null && (
                   <Stack gap={1.4} sx={{ ...row, bgcolor: chatColors.surface }}>
                     <Typography component="h3" variant="subtitle1" sx={{ fontWeight: 750 }}>Inviter dans ce salon</Typography>

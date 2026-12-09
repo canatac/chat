@@ -4,6 +4,7 @@ import type { MessageReceipt, UnreadMessages } from './types';
 import type { SecurityPolicy, SecurityState } from './types';
 import type { DocumentServiceHealth } from './types';
 import type { MiniAppSummary, MiniAppDetail, MiniAppAnswers } from './types';
+import type { RoomApiToken } from './types';
 
 interface FileListRequest {
   query: string;
@@ -161,6 +162,9 @@ export const api = {
     }),
   me: (signal?: AbortSignal) => req<RoomSession>('/api/me', { signal }),
   rooms: {
+    apiTokens: (roomId: number, signal?: AbortSignal) => req<{ tokens: RoomApiToken[] }>(`/api/rooms/${roomId}/api-tokens`, { signal }),
+    createApiToken: (roomId: number, name: string, expiresInDays: number) => req<{ token: string; integration: RoomApiToken }>(`/api/rooms/${roomId}/api-tokens`, { method: 'POST', body: JSON.stringify({ name, expiresInDays }) }),
+    revokeApiToken: (roomId: number, tokenId: string) => req<void>(`/api/rooms/${roomId}/api-tokens/${encodeURIComponent(tokenId)}`, { method: 'DELETE' }),
     list: (signal: AbortSignal) => req<{ rooms: Room[] }>('/api/rooms', { signal }),
     create: (name: string) => req<{ room: Room }>('/api/rooms', { method: 'POST', body: JSON.stringify({ name }) }),
     rename: (id: number, name: string) => req<{ room: Room }>('/api/rooms/' + id, { method: 'PATCH', body: JSON.stringify({ name }) }),

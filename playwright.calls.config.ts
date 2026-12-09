@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
-  testDir: './tests/e2e', testMatch: 'call-audio.spec.ts', timeout: 45_000, workers: 1,
+  testDir: './tests/e2e', testMatch: /(?:call-audio|integration-tokens)\.spec\.ts/, timeout: 45_000, workers: 1,
   use: { headless: true },
   projects: [
     { name: 'chromium', use: { browserName: 'chromium', launchOptions: { executablePath: process.env.CALL_CHROMIUM_PATH || undefined,

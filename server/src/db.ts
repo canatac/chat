@@ -8,6 +8,7 @@ import type { Mention, MentionKind } from './mentions.js';
 import type { DocumentIssue } from './documents/issues.js';
 import { RecordingStore } from './recordings/store.js';
 import { MiniAppStore } from './miniapps/store.js';
+import { IntegrationError } from './integrations/store.js';
 
 export interface UserRow {
   id: number;
@@ -190,6 +191,11 @@ export class DB {
       );
       CREATE INDEX IF NOT EXISTS idx_mentions_recipient ON mention_notifications(recipient_id, id);
       CREATE INDEX IF NOT EXISTS idx_mentions_unread ON mention_notifications(recipient_id) WHERE read_at IS NULL;
+      CREATE TABLE IF NOT EXISTS integration_deliveries (
+        token_id TEXT NOT NULL, request_key TEXT NOT NULL, payload_hash TEXT NOT NULL,
+        message_id INTEGER NOT NULL, recipient_count INTEGER NOT NULL, created_at INTEGER NOT NULL,
+        PRIMARY KEY(token_id,request_key)
+      );
       CREATE TABLE IF NOT EXISTS folders (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
@@ -375,6 +381,28 @@ export class DB {
     if (!recipients.size) return [];
     const insert = this.db.prepare('INSERT INTO mention_notifications (recipient_id, message_id, kind) VALUES (?, ?, ?)');
     return [...recipients].map(([recipientId, kind]) => ({ recipientId, kind, id: Number(insert.run(recipientId, messageId, kind).lastInsertRowid) }));
+  }
+
+  integrationDelivery(tokenId: string, key: string, hash: string): { messageId: number; notifiedUsers: number; replayed: true } | undefined {
+    const row = this.db.prepare('SELECT * FROM integration_deliveries WHERE token_id=? AND request_key=? AND created_at>?').get(tokenId, key, Date.now() - 86_400_000) as { payload_hash: string; message_id: number; recipient_count: number } | undefined;
+    if (!row) return undefined;
+    if (row.payload_hash !== hash) throw new IntegrationError(409, 'Cette Idempotency-Key a déjà été utilisée avec un autre contenu.');
+    return { messageId: row.message_id, notifiedUsers: row.recipient_count, replayed: true };
+  }
+
+  createIntegrationMessage(tokenId: string, key: string | undefined, hash: string, content: string, recipients: ReadonlyMap<number, MentionKind>) {
+    return this.transaction(() => {
+      const previous = key ? this.integrationDelivery(tokenId, key, hash) : undefined;
+      if (previous) return { ...previous, row: undefined, notifications: [] };
+      const row = this.insertMessage(this.getBot().id, content);
+      const notifications = this.createMentionNotifications(row.id, recipients);
+      this.db.prepare('DELETE FROM integration_deliveries WHERE created_at<=?').run(Date.now() - 86_400_000);
+      if (key) {
+        this.db.prepare('INSERT INTO integration_deliveries VALUES (?,?,?,?,?,?)').run(tokenId, key, hash, row.id, recipients.size, Date.now());
+        this.db.exec('DELETE FROM integration_deliveries WHERE rowid IN (SELECT rowid FROM integration_deliveries ORDER BY created_at DESC,rowid DESC LIMIT -1 OFFSET 2000)');
+      }
+      return { messageId: row.id, notifiedUsers: recipients.size, replayed: false, row, notifications };
+    });
   }
 
   listMentionNotifications(recipientId: number, limit: number, before?: number): MentionNotificationRow[] {

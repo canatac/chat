@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { DB } from './db.js';
+import { IntegrationTokens } from './integrations/store.js';
 
 export const LEGACY_ROOM_ID = 1;
 const INVITATION_LIFETIME = 7 * 24 * 60 * 60 * 1000;
@@ -53,6 +54,7 @@ function activeInvite(invite: InvitationRow | undefined): invite is InvitationRo
 export class RoomDirectory {
   private readonly db: DatabaseSync;
   private readonly superadminNames: Set<string>;
+  readonly integrations: IntegrationTokens;
 
   constructor(dataDir: string, legacy: DB, legacyAdmins: string, superadminNames: string) {
     this.superadminNames = new Set(superadminNames.split(',')
@@ -115,6 +117,7 @@ export class RoomDirectory {
       const updated = this.db.prepare("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'accounts'").run(highestLegacyId);
       if (!updated.changes) this.db.prepare("INSERT INTO sqlite_sequence(name, seq) VALUES ('accounts', ?)").run(highestLegacyId);
     });
+    this.integrations = new IntegrationTokens(this.db);
   }
 
   private transaction<T>(operation: () => T): T {
