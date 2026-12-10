@@ -83,3 +83,30 @@ docker compose logs --tail=80 chat
 Le répertoire de travail doit être propre avant git pull. La configuration et les volumes de données existants sont conservés. Le fuseau par défaut convient à une installation en France ; sa modification se fait dans le .env monté par Compose.
 
 Pour tester avant fusion, utiliser la branche **feat/notification-calendar** dans un environnement de recette. Ne pas superposer cette version à un ancien dépôt qui n’aurait pas encore reçu les mises à jour de la PR #41.
+
+### Installation depuis l’archive avec conservation de Git
+
+L’archive livrée contient les sources et **notification-calendar.bundle**, qui transporte les commits de la fonctionnalité. Cette méthode permet de créer la branche et de la publier depuis une VM disposant déjà de ses accès GitHub, sans recopier les sources sur le dépôt ni employer git am.
+
+Décompresser l’archive en dehors du dépôt existant :
+
+~~~bash
+unzip ~/chatroom-notifications-calendrier.zip -d ~/maj-chatroom-calendrier
+cd ~/chat
+git status --short
+~~~
+
+Continuer uniquement si le dépôt est propre et sans opération Git en cours. Si la fonctionnalité a déjà été fusionnée, utiliser seulement la méthode git pull précédente. Sinon :
+
+~~~bash
+git switch master
+git pull --ff-only origin master
+git bundle verify ~/maj-chatroom-calendrier/chatroom-notifications-calendrier/notification-calendar.bundle
+git fetch ~/maj-chatroom-calendrier/chatroom-notifications-calendrier/notification-calendar.bundle refs/heads/feat/notification-calendar
+git switch -c feat/notification-calendar FETCH_HEAD
+git push -u origin feat/notification-calendar
+~~~
+
+Si une branche locale porte déjà ce nom, la création est refusée : vérifier son contenu avant de la réutiliser ; aucune commande de cette procédure ne force son remplacement.
+
+Ouvrir ensuite la pull request depuis [la comparaison GitHub](https://github.com/canatac/chat/compare/master...feat/notification-calendar?expand=1). Après sa fusion, reprendre les commandes de mise à jour et de reconstruction Compose ci-dessus. La vérification du bundle échoue si les prérequis manquent, avant toute modification de branche.
