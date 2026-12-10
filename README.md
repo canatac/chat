@@ -2,6 +2,8 @@
 
 **Appels et assistant :** voir le [guide de mise à jour](docs/chatroom-appels-assistant.md) pour les enregistrements longs, le plein écran, le chat latéral et les mentions `@assistant`. Les anciennes commandes IA avec `/` sont retirées.
 
+**Notifications et calendrier :** les dates des applications clientes proposent un brouillon à ajouter à l’agenda du salon, avec prévention des doublons. Voir le [guide](docs/chatroom-notifications-calendrier.md).
+
 # Chat d'équipe
 
 **V2 documentaire :** extraction locale Tika + Tesseract, états d’analyse et quotas communs aux salons, adaptés à 2 CPU / 8 Go. Voir le [guide de mise à jour](docs/chatroom-v2-documents.md).

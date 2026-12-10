@@ -6,6 +6,7 @@ export default defineConfig({
   use: {
     headless: true,
     launchOptions: {
+      executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined,
       args: [
         '--use-fake-device-for-media-stream',
         '--use-fake-ui-for-media-stream',

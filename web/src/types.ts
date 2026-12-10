@@ -60,6 +60,7 @@ export interface MessageFile {
 }
 
 export interface Message {
+  calendarSuggested?: boolean;
   id: number;
   content: string;
   createdAt: string;
@@ -67,6 +68,35 @@ export interface Message {
   files: MessageFile[];
   apps?: MiniAppSummary[];
   mentions?: Mention[];
+}
+
+export interface CalendarInput {
+  title: string;
+  description: string;
+  kind: 'event' | 'deadline';
+  localStart: string;
+  allDay: boolean;
+  timeZone: string;
+  durationMinutes: number;
+}
+
+export interface CalendarItem extends CalendarInput {
+  id: string;
+  startsAt: number;
+  endsAt: number;
+  sourceMessageId: number | null;
+  sourceUrl: string | null;
+  createdBy: number;
+  canEdit: boolean;
+}
+
+export interface CalendarDraft extends CalendarInput {
+  id: string;
+  startsAt: number;
+  sourceUrl?: string;
+  sourceText: string;
+  warnings: string[];
+  existing: CalendarItem | null;
 }
 
 export interface MessageReceipt {

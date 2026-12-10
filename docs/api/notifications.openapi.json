@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Chatroom — API de notification",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Token de service limité à un salon. Appel côté serveur. Les messages sont visibles de tout le salon, les alertes sont ciblées."
   },
   "servers": [
@@ -220,6 +220,73 @@
                     "pattern": "^https?://",
                     "maxLength": 2000,
                     "description": "URL HTTP(S) sans identifiants incorporés, affichée sans téléchargement serveur."
+                  },
+                  "calendarEvents": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 6,
+                    "description": "Propositions de calendrier prioritaires sur le texte. Confirmation par un membre obligatoire. Incluses dans le budget JSON de 16 Kio et dans le hash Idempotency-Key.",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "title",
+                        "start"
+                      ],
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "start": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          ],
+                          "description": "Date réelle entre 1900 et 9998, ou horodatage ISO avec décalage explicite (Z ou +HH:MM)."
+                        },
+                        "timeZone": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100,
+                          "description": "Fuseau IANA. Par défaut : AGENDA_TIME_ZONE à l’envoi."
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "event",
+                            "deadline"
+                          ],
+                          "default": "deadline"
+                        },
+                        "durationMinutes": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1440,
+                          "default": 30
+                        },
+                        "url": {
+                          "type": "string",
+                          "format": "uri",
+                          "pattern": "^https?://",
+                          "maxLength": 2000,
+                          "description": "URL HTTP(S) sans identifiants incorporés, affichée sans téléchargement serveur."
+                        },
+                        "externalId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 120,
+                          "description": "Identifiant stable de l’élément, unique dans le nom d’application émettrice. Réutiliser pour les rappels."
+                        }
+                      }
+                    }
                   }
                 }
               }
