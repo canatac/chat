@@ -30,6 +30,7 @@ const envSchema = z.object({
   FILE_STORAGE_MIN_FREE_MB: z.coerce.number().int().min(0).max(10240).default(512),
   MINIAPP_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
   MINIAPP_TIME_ZONE: z.string().refine((value) => { try { new Intl.DateTimeFormat('fr', { timeZone: value }); return true; } catch { return false; } }, 'Fuseau invalide').default('Europe/Paris'),
+  AGENDA_TIME_ZONE: z.string().refine((value) => { try { new Intl.DateTimeFormat('fr', { timeZone: value }); return true; } catch { return false; } }, 'Fuseau invalide').default('Europe/Paris'),
   TIKA_URL: z.string().url().default('http://127.0.0.1:9998'),
   RAG_TOP_K: z.coerce.number().int().min(1).max(20).default(5),
   RAG_CHUNK_SIZE: z.coerce.number().int().min(200).max(4000).default(1200),

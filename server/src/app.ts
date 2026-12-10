@@ -37,6 +37,8 @@ import { ZipSiteImporter } from './miniapps/zip-import.js';
 import { ZipSitePreview } from './miniapps/zip-preview.js';
 import { mountIntegrationApi, type NotificationRequest } from './integrations/routes.js';
 import { IntegrationError, INTEGRATION_LIMITS, type TokenRow } from './integrations/store.js';
+import { mountNotificationCalendar } from './calendar/routes.js';
+import { looksDated } from './calendar/dates.js';
 import { formatContext } from './llm/commands.js';
 
 export interface PublicUser {
@@ -77,6 +79,7 @@ export interface PublicFileEvent {
 }
 
 export interface SerializedMessage {
+  calendarSuggested?: boolean;
   id: number;
   content: string;
   createdAt: string;
@@ -110,6 +113,8 @@ export function serializeMessage(db: DB, row: MessageRow, apps: MiniAppSummary[]
     id: row.id,
     apps,
     content: row.content,
+    calendarSuggested: user.is_bot === 1 && row.content.startsWith('🔔 ') &&
+      (!!db.calendar.metadata(row.id)?.events.length || looksDated(row.content)) || undefined,
     createdAt: new Date(row.created_at).toISOString(),
     user: toPublicUser(user),
     files: db.listFilesByMessage(row.id).map(toPublicFile),
@@ -378,7 +383,8 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     try {
       for (const account of selected) db.ensureActor(account);
       const recipients = new Map(selected.map(({ id }) => [id, body.recipients === 'all' ? 'room' as const : 'member' as const]));
-      const sent = db.createIntegrationMessage(token.id, key, hash, text, recipients);
+      const sent = db.createIntegrationMessage(token.id, key, hash, text, recipients,
+        { source: token.name, title: body.title, url: body.url, events: body.calendarEvents ?? [], timeZone: config.AGENDA_TIME_ZONE });
       if (sent.row && !sent.replayed) publishUserMessage({ row: sent.row, notifications: sent.notifications });
       return { messageId: sent.messageId, notifiedUsers: sent.notifiedUsers, replayed: sent.replayed };
     } finally { release(); }
@@ -533,6 +539,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     const pending = task.then(() => {}); commandTasks.add(pending); void pending.finally(() => commandTasks.delete(pending)).catch(() => {});
   } });
 
+  mountNotificationCalendar(app, db, config, () => broadcast({ type: 'agendaChanged' }));
   mountAgenda(app, {
     db, config, directory, roomId,
     activeMeeting: () => activeCall?.row.meeting_id ?? null,
