@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# CHAT-DEP-003 : installer un bundle sur une branche dédiée, après vérification.
+# CHAT-DEP-003 / CHAT-AUTH-001 : installer un bundle sur une branche dédiée.
 set -Eeuo pipefail
 
 die() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 command -v git >/dev/null || die 'Git est requis.'
 release_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-bundle="$release_root/notification-calendar.bundle"
-[[ -s "$bundle" ]] || die 'Le bundle notification-calendar.bundle doit accompagner cette archive.'
+bundle="${2:-$release_root/notification-calendar.bundle}"
+[[ -s "$bundle" ]] || die 'Le bundle de mise à jour doit accompagner cette archive.'
 repo=$(git -C "${1:-.}" rev-parse --show-toplevel 2>/dev/null) || die 'Indiquer le dépôt chat en argument.'
 git_dir=$(git -C "$repo" rev-parse --absolute-git-dir)
 for operation in rebase-apply rebase-merge MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
@@ -22,11 +22,12 @@ initial_head=$(git -C "$repo" rev-parse HEAD)
 if ! git -C "$repo" bundle verify "$bundle"; then
   die 'Les prérequis du bundle manquent. Mettre master à jour depuis origin, puis relancer.'
 fi
-bundle_ref=refs/heads/feat/notification-calendar
-head_info=$(git bundle list-heads "$bundle" "$bundle_ref")
-[[ -n "$head_info" && "$head_info" != *$'\n'* ]] || die 'Le bundle ne contient pas la branche calendrier attendue.'
+head_info=$(git bundle list-heads "$bundle")
+[[ -n "$head_info" && "$head_info" != *$'\n'* ]] || die 'Le bundle doit contenir exactement une branche de mise à jour.'
 read -r bundle_head bundled_ref <<< "$head_info"
-[[ "$bundle_head" =~ ^[0-9a-f]{40}$ && "$bundled_ref" == "$bundle_ref" ]] || die 'Référence de bundle invalide.'
+[[ "$bundle_head" =~ ^[0-9a-f]{40}$ && "$bundled_ref" == refs/heads/* ]] &&
+  git check-ref-format "$bundled_ref" || die 'Référence de bundle invalide.'
+bundle_ref=$bundled_ref
 # Importe les objets sans déplacer une branche locale.
 git -C "$repo" fetch --no-tags "$bundle" "$bundle_ref"
 if git -C "$repo" merge-base --is-ancestor "$bundle_head" "$initial_head"; then
@@ -44,20 +45,22 @@ trap cleanup EXIT
 candidate=$bundle_head
 if ! git -C "$repo" merge-base --is-ancestor "$initial_head" "$bundle_head"; then
   git -C "$repo" var GIT_COMMITTER_IDENT >/dev/null || die 'Configurer user.name et user.email pour conserver les commits plus récents par une fusion.'
-  tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/chatroom-calendrier.XXXXXXXX")
+  tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/chatroom-update.XXXXXXXX")
   probe="$tmp_root/verification"
   printf 'Vérification de la fusion avec les commits locaux plus récents…\n'
   git -C "$repo" -c core.hooksPath=/dev/null worktree add --detach "$probe" "$initial_head" > "$tmp_root/preflight.log" 2>&1
   probe_added=1
   if ! git -C "$probe" -c core.hooksPath=/dev/null -c commit.gpgSign=false merge --no-ff \
-    -m 'Merge des notifications calendrier (CHAT-DEP-003)' "$bundle_head" >> "$tmp_root/preflight.log" 2>&1; then
+    -m "Merge de la mise à jour $bundle_ref (CHAT-DEP-003)" "$bundle_head" >> "$tmp_root/preflight.log" 2>&1; then
     cat "$tmp_root/preflight.log" >&2
     die 'Conflit détecté dans la copie temporaire. HEAD et les fichiers du dépôt chat sont inchangés.'
   fi
   candidate=$(git -C "$probe" rev-parse HEAD)
 fi
 [[ "$(git -C "$repo" rev-parse HEAD)" == "$initial_head" ]] && clean || die 'Le dépôt a changé pendant la vérification. Relancer depuis un dépôt propre.'
-branch="update/notification-calendar-${bundle_head:0:8}"
+name=${bundle_ref#refs/heads/}
+name=${name#feat/}
+branch="update/$name-${bundle_head:0:8}"
 if git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
   git -C "$repo" merge-base --is-ancestor "$initial_head" "$branch" &&
     git -C "$repo" merge-base --is-ancestor "$bundle_head" "$branch" ||

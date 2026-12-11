@@ -41,6 +41,20 @@ export interface RoomSession {
 export interface RoomMember extends User {
   email: string | null;
   role: Role;
+  temporaryPasswordExpiresAt?: number | null;
+}
+
+export interface PasswordChangeChallenge {
+  passwordChangeRequired: true;
+  changeToken: string;
+  expiresAt: number;
+}
+
+export interface TemporaryPassword {
+  member: RoomMember;
+  login: string;
+  temporaryPassword: string;
+  expiresAt: number;
 }
 
 export interface RoomInvitation {
