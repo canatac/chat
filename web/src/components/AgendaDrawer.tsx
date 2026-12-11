@@ -14,6 +14,7 @@ import { api } from '../api';
 import { chatColors } from '../theme';
 import type { AgendaAssistantResponse, CalendarItem, Meeting, MeetingArtifact, User } from '../types';
 import CalendarDialog, { calendarWhen } from './CalendarDialog';
+import CalendarHistoryDialog from './CalendarHistoryDialog';
 import AgendaEditor from './AgendaEditor';
 import AgendaMeeting, { meetingStatus } from './AgendaMeeting';
 import MarkdownContent from './MarkdownContent';
@@ -30,6 +31,7 @@ interface Props {
   revision: number;
   assistantResult: AgendaAssistantResponse | undefined;
   focusDate?: { at: number };
+  onShowMessage: (id: number) => void;
 }
 
 type AgendaView = 'agenda' | 'invites' | 'assistant';
@@ -73,7 +75,7 @@ function MeetingList({ meetings, ownId, onSelect }: { meetings: Meeting[]; ownId
   );
 }
 
-export default function AgendaDrawer({ open, onClose, onCall, onRead, users, ownId, canInviteContacts, pending, revision, assistantResult, focusDate }: Props) {
+export default function AgendaDrawer({ open, onClose, onCall, onRead, users, ownId, canInviteContacts, pending, revision, assistantResult, focusDate, onShowMessage }: Props) {
   const [view, setView] = useState<AgendaView>('agenda');
   const [week, setWeek] = useState(startOfWeek);
   const [onlyMine, setOnlyMine] = useState(false);
@@ -82,6 +84,8 @@ export default function AgendaDrawer({ open, onClose, onCall, onRead, users, own
   const [calendarDetail, setCalendarDetail] = useState<CalendarItem>();
   const [calendarError, setCalendarError] = useState('');
   const [calendarLoading, setCalendarLoading] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyMounted, setHistoryMounted] = useState(false);
   const [detail, setDetail] = useState<Meeting>();
   const [editor, setEditor] = useState<Editor>();
   const [prompt, setPrompt] = useState('');
@@ -224,6 +228,7 @@ export default function AgendaDrawer({ open, onClose, onCall, onRead, users, own
             <Button size="small" startIcon={<AutoAwesomeOutlinedIcon />} variant={view === 'assistant' ? 'contained' : 'text'}
               onClick={() => changeView('assistant')}>Assistant</Button>
             <Button size="small" startIcon={<AddRoundedIcon />} onClick={() => setEditor({})} sx={{ ml: { sm: 'auto' } }}>Planifier</Button>
+            <Button size="small" onClick={() => { setHistoryMounted(true); setHistoryOpen(true); }}>Reprendre l’historique</Button>
           </Stack>
         </Box>
         <Box sx={{ overflowY: 'auto', overscrollBehavior: 'contain', p: { xs: 1.5, sm: 3 }, flex: 1, pb: 'max(24px, env(safe-area-inset-bottom))' }}>
@@ -324,6 +329,13 @@ export default function AgendaDrawer({ open, onClose, onCall, onRead, users, own
         onClose={() => setCalendarDetail(undefined)}
         onSaved={() => { setCalendarDetail(undefined); setRefresh((value) => value + 1); }}
         onDeleted={() => setRefresh((value) => value + 1)} />}
+      {historyMounted && <CalendarHistoryDialog open={open && historyOpen} onClose={() => setHistoryOpen(false)}
+        onChanged={() => setRefresh((value) => value + 1)}
+        onShowMessage={(id) => { setHistoryOpen(false); onShowMessage(id); }}
+        onShowAgenda={(item) => {
+          setHistoryOpen(false); setWeek(startOfWeek(item.startsAt)); setView('agenda'); setDetail(undefined);
+          setRefresh((value) => value + 1);
+        }} />}
     </>
   );
 }

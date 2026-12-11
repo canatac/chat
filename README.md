@@ -2,7 +2,7 @@
 
 **Appels et assistant :** voir le [guide de mise à jour](docs/chatroom-appels-assistant.md) pour les enregistrements longs, le plein écran, le chat latéral et les mentions `@assistant`. Les anciennes commandes IA avec `/` sont retirées.
 
-**Notifications et calendrier :** les dates des applications clientes proposent un brouillon à ajouter à l’agenda du salon, avec prévention des doublons. Voir le [guide](docs/chatroom-notifications-calendrier.md).
+**Messages et calendrier :** les dates des notifications et de l’historique de la conversation peuvent alimenter l’agenda du salon après confirmation. Parcours **Agenda → Reprendre l’historique**, corrections et import par lot avec prévention des doublons. Voir le [guide](docs/chatroom-notifications-calendrier.md).
 
 # Chat d'équipe
 
