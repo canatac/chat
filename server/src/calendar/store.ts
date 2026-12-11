@@ -22,6 +22,11 @@ export interface CalendarRow {
   created_at: number;
 }
 
+export function calendarTitleKey(title: string): string {
+  return title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\b(le|la|les|de|du|des|au|aux|a|un|une)\b/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
+}
+
 export function calendarTimes(input: CalendarInput, original?: { localStart: string; timeZone: string; allDay: boolean; startsAt: number }) {
   if (input.allDay && !input.localStart.endsWith('T00:00')) throw new HttpError(400, 'Une journée entière doit commencer à minuit.');
   const same = original && original.localStart === input.localStart && original.timeZone === input.timeZone && original.allDay === input.allDay;
@@ -49,6 +54,8 @@ export class CalendarStore {
       'source_message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL, source_url TEXT,',
       'created_by INTEGER NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL);',
       'CREATE INDEX IF NOT EXISTS calendar_items_time ON calendar_items(starts_at, ends_at);',
+      'CREATE TABLE IF NOT EXISTS calendar_history_links (',
+      'fingerprint TEXT PRIMARY KEY, item_id TEXT NOT NULL REFERENCES calendar_items(id) ON DELETE CASCADE);',
     ].join('\n'));
   }
 
@@ -67,6 +74,25 @@ export class CalendarStore {
 
   fromSource(key: string): CalendarRow | undefined {
     return this.db.prepare('SELECT * FROM calendar_items WHERE source_key=?').get(key) as CalendarRow | undefined;
+  }
+
+  equivalent(draft: { id: string; startsAt: number; allDay: boolean; title: string }): CalendarRow | undefined {
+    const source = this.fromSource(draft.id);
+    if (source) return source;
+    const key = calendarTitleKey(draft.title);
+    if (key.length < 6) return undefined;
+    const rows = this.db.prepare('SELECT * FROM calendar_items WHERE starts_at=? AND all_day=?')
+      .all(draft.startsAt, Number(draft.allDay)) as unknown as CalendarRow[];
+    return rows.find((row) => calendarTitleKey(row.title) === key);
+  }
+
+  historyMatch(fingerprint: string): CalendarRow | undefined {
+    return this.db.prepare('SELECT c.* FROM calendar_history_links h JOIN calendar_items c ON c.id=h.item_id WHERE h.fingerprint=?')
+      .get(fingerprint) as CalendarRow | undefined;
+  }
+
+  linkHistory(fingerprint: string, itemId: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO calendar_history_links VALUES (?,?)').run(fingerprint, itemId);
   }
 
   list(from: number, until: number): CalendarRow[] {

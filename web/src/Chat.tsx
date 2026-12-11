@@ -664,6 +664,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
 
       <DocDrawer open={docOpen} onClose={() => setDocOpen(false)} socket={socket} />
       <AgendaDrawer open={agendaOpen} onClose={() => setAgendaOpen(false)} users={users} ownId={user.id} canInviteContacts={canInviteContacts}
+        onShowMessage={(id) => { setAgendaOpen(false); void showMessage(id).then((found) => { if (!found) setUnreadError(true); }).catch(() => setUnreadError(true)); }}
         onCall={openMeetingCall} onRead={setDocument}
         pending={pendingInvitations} revision={agendaRevision} assistantResult={agendaResult} focusDate={agendaFocus} />
       {calendarMessage !== undefined && <CalendarDialog key={calendarMessage} messageId={calendarMessage} onClose={() => setCalendarMessage(undefined)}

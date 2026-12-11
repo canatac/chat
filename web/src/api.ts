@@ -6,6 +6,7 @@ import type { DocumentServiceHealth } from './types';
 import type { MiniAppSummary, MiniAppDetail, MiniAppAnswers } from './types';
 import type { RoomApiToken } from './types';
 import type { CalendarInput, CalendarItem, CalendarDraft } from './types';
+import type { CalendarHistoryPage, CalendarHistoryResult } from './types';
 
 interface FileListRequest {
   query: string;
@@ -115,6 +116,10 @@ async function miniAppDownload(id: string, kind: 'page' | 'export', signal?: Abo
 
 export const api = {
   calendar: {
+    scanHistory: (input: { before?: number; through?: number; draftLimit?: number }, signal?: AbortSignal) =>
+      req<CalendarHistoryPage>('/api/calendar/history/scan', { method: 'POST', body: JSON.stringify(input), signal }),
+    importHistory: (items: { messageId: number; draftId: string; changes: Omit<CalendarInput, 'description'> }[]) =>
+      req<{ results: CalendarHistoryResult[] }>('/api/calendar/history/import', { method: 'POST', body: JSON.stringify({ items }) }),
     drafts: (messageId: number, signal?: AbortSignal) =>
       req<{ drafts: CalendarDraft[] }>('/api/messages/' + messageId + '/calendar-drafts', { signal }),
     list: (from: number, until: number, signal?: AbortSignal) =>

@@ -1,12 +1,14 @@
 import type { Router, Request, Response } from 'express';
 import { z } from 'zod';
+import { setImmediate } from 'node:timers/promises';
 import type { DB } from '../db.js';
 import type { Config } from '../config.js';
 import { DocumentError } from '../documents/limits.js';
 import { HttpError } from '../llm/derive.js';
 import { notificationDrafts } from './dates.js';
-import { calendarInput } from './schema.js';
+import { calendarInput, type CalendarInput } from './schema.js';
 import { calendarTimes, type CalendarRow } from './store.js';
+import { draftFields, HISTORY_LIMITS, matchingMeeting, messageHistoryDrafts, scanCalendarHistory, type HistoryDraft } from './history.js';
 
 function fail(res: Response, cause: unknown): void {
   const known = cause instanceof HttpError || cause instanceof DocumentError;
@@ -19,6 +21,56 @@ export function mountNotificationCalendar(router: Router, db: DB, config: Config
     id: row.id, title: row.title, description: row.description, kind: row.kind, localStart: row.local_start, allDay: !!row.all_day,
     timeZone: row.time_zone, durationMinutes: row.duration_minutes, startsAt: row.starts_at, endsAt: row.ends_at,
     sourceMessageId: row.source_message_id, sourceUrl: row.source_url, createdBy: row.created_by, canEdit: canEdit(req, row),
+  });
+  const cursor = z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 1);
+  router.post('/api/calendar/history/scan', async (req, res) => {
+    const input = z.object({ before: cursor.optional(), through: cursor.optional(),
+      draftLimit: z.number().int().min(6).max(HISTORY_LIMITS.draftsPerPage).optional() }).strict().safeParse(req.body);
+    if (!input.success) { res.status(400).json({ error: 'Paramètres de lecture de l’historique invalides.' }); return; }
+    try {
+      const result = await scanCalendarHistory(db, config, input.data, () => res.destroyed);
+      if (result && !res.destroyed) res.json(result);
+    } catch (cause) {
+      if (cause instanceof HttpError && cause.statusCode === 429) res.setHeader('Retry-After', '1');
+      fail(res, cause);
+    }
+  });
+  router.post('/api/calendar/history/import', async (req, res) => {
+    const input = z.object({ items: z.array(z.object({
+      messageId: cursor, draftId: z.string().regex(/^[a-f0-9]{64}$/),
+      changes: calendarInput.omit({ description: true }).partial().optional(),
+    }).strict()).min(1).max(HISTORY_LIMITS.importBatch) }).strict().safeParse(req.body);
+    if (!input.success) { res.status(400).json({ error: 'Sélectionner de 1 à 20 propositions valides par lot.' }); return; }
+    try {
+      const prepared: { entry: (typeof input.data.items)[number]; draft: HistoryDraft; fields: CalendarInput; times: ReturnType<typeof calendarTimes> }[] = [];
+      for (const entry of input.data.items) {
+        const message = db.getMessageById(entry.messageId);
+        const draft = message && messageHistoryDrafts(db, message, config.AGENDA_TIME_ZONE).find(({ id }) => id === entry.draftId);
+        if (!draft) throw new HttpError(409, 'Un message ou une proposition a changé. Relancer la lecture de l’historique.');
+        const fields = calendarInput.parse({ ...draftFields(draft), ...entry.changes });
+        prepared.push({ entry, draft, fields, times: calendarTimes(fields, draft) });
+        await setImmediate();
+        if (res.destroyed) return;
+      }
+      const release = config.fileResources!.reserve(prepared.length * 65536);
+      try {
+        const results = db.transaction(() => prepared.map(({ entry, draft, fields, times }) => {
+          const previous = db.calendar.historyMatch(draft.groupKey) ?? db.calendar.equivalent(draft) ??
+            db.calendar.equivalent({ ...draft, ...fields, startsAt: times.startsAt });
+          if (previous) {
+            db.calendar.linkHistory(draft.groupKey, previous.id);
+            return { draftId: entry.draftId, status: 'existing' as const, item: publicItem(req, previous) };
+          }
+          const meetingId = matchingMeeting(db, draft);
+          if (meetingId !== undefined) return { draftId: entry.draftId, status: 'meeting' as const, meetingId };
+          const item = db.calendar.create(req.user!.id, entry.messageId, draft.id, draft.sourceUrl, fields, times);
+          db.calendar.linkHistory(draft.groupKey, item.id);
+          return { draftId: entry.draftId, status: 'created' as const, item: publicItem(req, item) };
+        }));
+        if (results.some(({ status }) => status === 'created')) changed();
+        res.json({ results });
+      } finally { release(); }
+    } catch (cause) { fail(res, cause); }
   });
   const draftsFor = (id: string) => {
     if (!/^[1-9]\d{0,14}$/.test(id)) throw new HttpError(404, 'Notification introuvable.');

@@ -1,6 +1,34 @@
-# Notifications externes et calendrier du salon
+# Calendrier depuis les messages et les notifications du salon
 
 Une notification envoyée par une application cliente peut proposer une échéance ou un événement dans l’agenda existant. L’ajout demande toujours un clic de confirmation d’un membre. Les éléments sont partagés avec le salon et restent distincts des appels planifiés.
+
+## Reprendre l’historique de la conversation
+
+Dans **Agenda → Reprendre l’historique**, l’application recherche aussi les dates présentes dans les messages déjà stockés, au-delà des 50 messages affichés dans la conversation. Le parcours inclut les messages humains, les réponses de l’assistante et les anciennes notifications.
+
+1. Laisser l’analyse parcourir les messages, du plus récent au plus ancien. Le compteur indique la progression et les éléments déjà présents ou regroupés.
+2. Filtrer les propositions entre **Toutes les dates**, **À venir** et **Passées**. Aucune proposition n’est cochée au départ.
+3. Vérifier l’auteur, la date d’envoi et le contexte. **Voir le message d’origine** ouvre son emplacement dans la conversation ; revenir dans ce parcours conserve la sélection.
+4. **Contexte et corrections** permet de modifier le titre, le type, la date, la journée entière, le fuseau et la durée.
+5. Cocher les propositions puis **Importer la sélection**. Les éléments confirmés alimentent l’agenda du salon. Un lien ouvre la semaine de la première date importée.
+
+L’import évite les rappels identiques, les éléments déjà confirmés et les appels planifiés portant le même titre normalisé au même horaire. Une empreinte de la proposition d’origine est conservée après correction du titre ou de la date, afin de ne pas reproposer le même événement lors d’une autre analyse ou après redémarrage.
+
+Les mentions d’annulation, de report et d’hypothèse sont signalées ; les dates issues d’une réponse ordinaire de l’assistante reçoivent aussi un avertissement. Cette détection porte sur le message courant. Elle ne rapproche pas automatiquement une annulation exprimée dans un autre message : vérifier le contexte avant confirmation.
+
+**Écarter la sélection de cette analyse** retire les propositions de l’import en cours sans modifier la conversation. **Libérer les propositions traitées** permet de poursuivre quand un lot est rempli. **Nouvelle analyse** reprend au message le plus récent, y compris les messages arrivés depuis le début de l’analyse précédente. Les décisions d’écarter ne sont pas mémorisées entre deux analyses.
+
+L’extraction porte sur le texte des messages, jusqu’à 6 500 caractères et six dates par message. Les pièces jointes et les liens ne sont pas ouverts. La reconnaissance des dates reste locale et limitée aux formats décrits ci-dessous ; elle ne constitue pas une interprétation complète des engagements ou récurrences de la conversation.
+
+### Limites adaptées à une petite VM
+
+- Une seule analyse serveur à la fois, tous salons confondus.
+- 50 messages maximum par requête, avec restitutions régulières de la main à la boucle HTTP.
+- 100 propositions maximum par réponse et 200 propositions conservées dans le parcours affiché.
+- Au plus 20 pages, soit 1 000 messages, par passe automatique ; le bouton de continuation permet d’atteindre les messages plus anciens.
+- Import par lots de 20 maximum, chacun atomique. Si un lot échoue, il ne crée aucun élément ; les lots précédemment validés restent conservés et les propositions non importées restent sélectionnées.
+
+Aucun appel au LLM ni tâche permanente n’est ajouté. Les quotas de stockage et de 1 000 éléments confirmés par salon continuent de s’appliquer.
 
 ## Utilisation
 
@@ -59,6 +87,8 @@ La migration SQLite est additive et automatique, dans la base de chaque salon. A
 
 Les endpoints suivants utilisent la session utilisateur habituelle et contrôlent l’accès au salon :
 
+- **POST /api/calendar/history/scan** : lecture paginée de l’historique avec before, through et draftLimit facultatifs. Le curseur through fige le dernier message de l’analyse.
+- **POST /api/calendar/history/import** : tableau items de 1 à 20 propositions avec messageId, draftId et changes facultatif. Le serveur recalcule chaque proposition et vérifie les corrections avant une transaction atomique.
 - **GET /api/messages/{id}/calendar-drafts** : propositions et éventuel élément déjà ajouté.
 - **POST /api/messages/{id}/calendar-items** : confirmation avec draftId, title, description, kind, localStart, allDay, timeZone, durationMinutes. Renvoie 201 pour un ajout ou 200 si la proposition existe déjà.
 - **GET /api/calendar/items?from={timestamp}&until={timestamp}** : échéances et événements, période maximale de 370 jours.
