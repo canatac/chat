@@ -5,6 +5,7 @@ import type { SecurityPolicy, SecurityState } from './types';
 import type { DocumentServiceHealth } from './types';
 import type { MiniAppSummary, MiniAppDetail, MiniAppAnswers } from './types';
 import type { RoomApiToken } from './types';
+import type { PasswordChangeChallenge, TemporaryPassword } from './types';
 import type { CalendarInput, CalendarItem, CalendarDraft } from './types';
 import type { CalendarHistoryPage, CalendarHistoryResult } from './types';
 
@@ -163,10 +164,12 @@ export const api = {
       body: JSON.stringify({ name, email, password, roomName }),
     }),
   login: (name: string, password: string) =>
-    req<RoomSession & { token: string }>('/api/auth/login', {
+    req<(RoomSession & { token: string }) | PasswordChangeChallenge>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ name, password }),
     }),
+  completeTemporaryPassword: (changeToken: string, password: string) =>
+    req<void>('/api/auth/password/complete', { method: 'POST', body: JSON.stringify({ changeToken, password }) }),
   previewInvitation: (token: string, signal: AbortSignal) =>
     req<{ room: Room; email: string; expiresAt: number }>('/api/auth/invitations/preview', {
       method: 'POST',
@@ -180,6 +183,8 @@ export const api = {
     }),
   me: (signal?: AbortSignal) => req<RoomSession>('/api/me', { signal }),
   rooms: {
+    temporaryPassword: (roomId: number, memberId: number) => req<TemporaryPassword>(
+      '/api/rooms/' + roomId + '/members/' + memberId + '/temporary-password', { method: 'POST', body: '{}' }),
     apiTokens: (roomId: number, signal?: AbortSignal) => req<{ tokens: RoomApiToken[] }>(`/api/rooms/${roomId}/api-tokens`, { signal }),
     createApiToken: (roomId: number, name: string, expiresInDays: number) => req<{ token: string; integration: RoomApiToken }>(`/api/rooms/${roomId}/api-tokens`, { method: 'POST', body: JSON.stringify({ name, expiresInDays }) }),
     revokeApiToken: (roomId: number, tokenId: string) => req<void>(`/api/rooms/${roomId}/api-tokens/${encodeURIComponent(tokenId)}`, { method: 'DELETE' }),

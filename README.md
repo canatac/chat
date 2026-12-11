@@ -4,6 +4,8 @@
 
 **Messages et calendrier :** les dates des notifications et de l’historique de la conversation peuvent alimenter l’agenda du salon après confirmation. Parcours **Agenda → Reprendre l’historique**, corrections et import par lot avec prévention des doublons. Voir le [guide](docs/chatroom-notifications-calendrier.md).
 
+**Mot de passe oublié :** l’administration peut fournir un mot de passe temporaire valable 24 h, avec changement obligatoire avant l’accès au salon. Le compte et ses contenus sont conservés. Voir le [guide et l’installation](docs/chatroom-mots-de-passe-temporaires.md).
+
 # Chat d'équipe
 
 **V2 documentaire :** extraction locale Tika + Tesseract, états d’analyse et quotas communs aux salons, adaptés à 2 CPU / 8 Go. Voir le [guide de mise à jour](docs/chatroom-v2-documents.md).

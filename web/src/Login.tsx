@@ -4,7 +4,8 @@ import { Alert, Box, Button, Card, CircularProgress, Stack, Tab, Tabs, TextField
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from './api';
 import { chatColors } from './theme';
-import type { RoomSession } from './types';
+import type { PasswordChangeChallenge, RoomSession } from './types';
+import PasswordChangeScreen from './components/PasswordChangeScreen';
 
 interface Props {
   invitationToken: string | null;
@@ -21,6 +22,8 @@ export default function Login({ invitationToken, onAuth, onCancelInvitation }: P
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState<PasswordChangeChallenge>();
+  const [success, setSuccess] = useState('');
   const [invitation, setInvitation] = useState<Awaited<ReturnType<typeof api.previewInvitation>> | null>(null);
 
   useEffect(() => {
@@ -48,13 +51,18 @@ export default function Login({ invitationToken, onAuth, onCancelInvitation }: P
         : isRegister
           ? await api.register(alias.trim(), email.trim(), password, roomName.trim())
           : await api.login(identifier.trim(), password);
-      onAuth(result.token, result);
+      if ('passwordChangeRequired' in result) { setPassword(''); setChallenge(result); setSuccess(''); }
+      else onAuth(result.token, result);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Une erreur est survenue');
     } finally {
       setBusy(false);
     }
   }
+
+  if (challenge) return <PasswordChangeScreen challenge={challenge} identifier={identifier}
+    onCancel={() => { setChallenge(undefined); setPassword(''); setError(null); }}
+    onDone={() => { setChallenge(undefined); setPassword(''); setError(null); setMode('login'); setSuccess('Mot de passe enregistré. Connectez-vous avec votre nouveau mot de passe.'); }} />;
 
   return (
     <Box sx={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', bgcolor: chatColors.background, p: { xs: 2, sm: 4 } }}>
@@ -80,6 +88,7 @@ export default function Login({ invitationToken, onAuth, onCancelInvitation }: P
               value={mode}
               onChange={(_event, value: 'login' | 'register') => {
                 setMode(value);
+                setSuccess('');
                 setError(null);
                 setPassword('');
               }}
@@ -91,6 +100,7 @@ export default function Login({ invitationToken, onAuth, onCancelInvitation }: P
               <Tab label="Créer un compte" value="register" disabled={busy} />
             </Tabs>
           )}
+          {success && <Alert severity="success">{success}</Alert>}
           {error && <Alert severity="error">{error}</Alert>}
           {invitationToken && !invitation && !error && <CircularProgress size={24} aria-label="Vérification de l’invitation" />}
           {(!invitationToken || invitation) && (

@@ -1,6 +1,8 @@
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
-import { hashPassword, signToken, verifyPassword, verifyToken } from './auth.js';
+import { randomBytes } from 'node:crypto';
+import { hashPassword, signPasswordChangeToken, signToken, verifyPassword, verifyToken } from './auth.js';
+import { DocumentError } from './documents/limits.js';
 import type { Config } from './config.js';
 import type { Account, InvitationRow, RoomDirectory, RoomRow } from './rooms.js';
 
@@ -31,7 +33,8 @@ export function publicAccount(directory: RoomDirectory, account: Account) {
 }
 
 function roomMember(directory: RoomDirectory, account: Account) {
-  return { ...publicAccount(directory, account), email: account.email, alias: account.alias };
+  return { ...publicAccount(directory, account), email: account.email, alias: account.alias,
+    temporaryPasswordExpiresAt: account.temporary_password_expires_at };
 }
 
 function publicInvitation(invitation: InvitationRow) {
@@ -39,6 +42,7 @@ function publicInvitation(invitation: InvitationRow) {
 }
 
 interface RoomChanges {
+  sessionsRevoked: (accountId: number) => void;
   memberChanged: (roomId: number, account: Account, invitationId?: number) => void;
   invitationsChanged: (roomId: number) => void;
   memberRemoved: (roomId: number, accountId: number) => void;
@@ -50,9 +54,11 @@ export function mountRoomAdmin(app: Express, config: Config, directory: RoomDire
     if (!token) return undefined;
     try {
       const claims = verifyToken(token, config.JWT_SECRET);
+      if (claims.purpose !== undefined && claims.purpose !== 'session') return undefined;
       if (!Number.isSafeInteger(claims.sub) || claims.sub <= 0) return undefined;
       const account = directory.getAccount(claims.sub);
-      if (account && account.removed_at === null && account.session_version === (claims.version ?? 0)) return account;
+      if (account && account.removed_at === null && account.temporary_password_expires_at === null &&
+        account.session_version === (claims.version ?? 0)) return account;
     } catch {
       // Session absente, expirée ou invalide.
     }
@@ -164,7 +170,47 @@ export function mountRoomAdmin(app: Express, config: Config, directory: RoomDire
       res.status(401).json({ error: 'Identifiant ou mot de passe incorrect' });
       return;
     }
+    if (account.temporary_password_expires_at !== null) {
+      if (account.temporary_password_expires_at <= Date.now()) {
+        res.status(410).json({ error: 'Le mot de passe temporaire a expiré. Demandez-en un nouveau à votre administrateur.' });
+        return;
+      }
+      const expiresAt = Math.min(account.temporary_password_expires_at, Date.now() + 10 * 60_000);
+      res.json({ passwordChangeRequired: true, changeToken: signPasswordChangeToken(account, config.JWT_SECRET, expiresAt), expiresAt });
+      return;
+    }
     res.json(authenticated(account));
+  });
+
+  app.post('/api/auth/password/complete', (req, res) => {
+    const parsed = z.object({ changeToken: z.string().min(20).max(2048), password: newPassword }).strict().safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'Choisissez un mot de passe de 8 caractères minimum et de 72 octets maximum.' }); return; }
+    let account: Account | undefined;
+    try {
+      const claims = verifyToken(parsed.data.changeToken, config.JWT_SECRET);
+      if (claims.purpose !== 'password-change' || !Number.isSafeInteger(claims.sub)) throw new Error('Invalid purpose');
+      account = directory.getAccount(claims.sub);
+      if (!account || account.removed_at !== null || account.session_version !== claims.version ||
+        account.temporary_password_expires_at === null || account.temporary_password_expires_at <= Date.now()) throw new Error('Invalid reset');
+    } catch {
+      res.status(401).json({ error: 'Cette autorisation de changement est expirée ou révoquée. Reconnectez-vous avec votre mot de passe temporaire.' });
+      return;
+    }
+    if (!parsed.data.password.trim() || verifyPassword(parsed.data.password, account.password_hash)) {
+      res.status(400).json({ error: 'Choisissez un mot de passe personnel différent du mot de passe temporaire.' }); return;
+    }
+    try {
+      const release = config.fileResources!.reserve(65536);
+      try {
+        const saved = directory.completeTemporaryPassword(account.id, account.session_version, hashPassword(parsed.data.password));
+        if (!saved) { res.status(409).json({ error: 'Le mot de passe a déjà été changé ou une nouvelle réinitialisation a été demandée.' }); return; }
+        changes.sessionsRevoked(saved.id);
+        changes.memberChanged(saved.room_id, saved);
+        res.status(204).end();
+      } finally { release(); }
+    } catch (error) {
+      res.status(error instanceof DocumentError ? error.statusCode : 500).json({ error: error instanceof DocumentError ? error.message : 'Changement de mot de passe impossible.' });
+    }
   });
 
   app.post('/api/auth/invitations/preview', (req, res) => {
@@ -254,6 +300,30 @@ export function mountRoomAdmin(app: Express, config: Config, directory: RoomDire
     }
     changes.memberChanged(saved.room_id, saved);
     res.json({ member: roomMember(directory, saved) });
+  });
+
+  app.post('/api/rooms/:roomId/members/:memberId/temporary-password', auth, manageRoom, editableMember, (req, res) => {
+    const member = res.locals.member as Account;
+    if (member.id === req.user!.id || directory.role(member) === 'superadmin') {
+      res.status(403).json({ error: 'Cette action ne permet pas de réinitialiser son propre compte ou un superadmin.' }); return;
+    }
+    if (!z.object({}).strict().safeParse(req.body ?? {}).success) {
+      res.status(400).json({ error: 'Le mot de passe temporaire est généré par le serveur.' }); return;
+    }
+    try {
+      const release = config.fileResources!.reserve(65536);
+      try {
+        const temporaryPassword = randomBytes(18).toString('base64url');
+        const expiresAt = Date.now() + 24 * 60 * 60_000;
+        const saved = directory.setTemporaryPassword(member.id, req.user!.id, hashPassword(temporaryPassword), expiresAt);
+        if (!saved) { res.status(404).json({ error: 'Ce compte n’est plus actif.' }); return; }
+        changes.sessionsRevoked(saved.id);
+        changes.memberChanged(saved.room_id, saved);
+        res.json({ member: roomMember(directory, saved), login: saved.login, temporaryPassword, expiresAt });
+      } finally { release(); }
+    } catch (error) {
+      res.status(error instanceof DocumentError ? error.statusCode : 500).json({ error: error instanceof DocumentError ? error.message : 'Réinitialisation impossible.' });
+    }
   });
 
   app.delete('/api/rooms/:roomId/members/:memberId', auth, manageRoom, editableMember, (req, res) => {
