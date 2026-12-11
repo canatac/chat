@@ -9,6 +9,7 @@ export interface CalendarDraft extends CalendarInput {
   sourceUrl?: string;
   sourceText: string;
   warnings: string[];
+  stableSource: boolean;
 }
 
 const months = ['janv(?:ier)?', 'f[ée]vr(?:ier)?', 'mars', 'avr(?:il)?', 'mai', 'juin', 'juil(?:let)?',
@@ -69,7 +70,7 @@ function finish(input: CalendarInput, message: MessageRow, sourceText: string, w
   if (!input.allDay && repeatedHour(startsAt, input.timeZone)) warnings.push('Heure répétée au changement d’heure : vérifier le fuseau et l’horaire.');
   const identity = externalIdentity ? ['external', externalIdentity]
     : [sourceUrl ?? 'message:' + message.id + ':' + ordinal, input.allDay ? input.localStart.slice(0, 10) + '@' + input.timeZone : startsAt];
-  return { ...input, startsAt, sourceUrl, sourceText, warnings,
+  return { ...input, startsAt, sourceUrl, sourceText, warnings, stableSource: !!(sourceUrl || externalIdentity),
     id: createHash('sha256').update(JSON.stringify(identity)).digest('hex') };
 }
 
