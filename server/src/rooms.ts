@@ -27,6 +27,7 @@ export interface Account {
   room_id: number;
   role: RoomRole;
   session_version: number;
+  temporary_password_expires_at: number | null;
   removed_at: number | null;
 }
 
@@ -100,6 +101,13 @@ export class RoomDirectory {
     if (!columns.some(({ name }) => name === 'accepted_account_id')) {
       this.db.exec('ALTER TABLE invitations ADD COLUMN accepted_account_id INTEGER REFERENCES accounts(id)');
     }
+    const accountColumns = this.db.prepare('PRAGMA table_info(accounts)').all();
+    if (!accountColumns.some(({ name }) => name === 'temporary_password_expires_at')) {
+      this.db.exec('ALTER TABLE accounts ADD COLUMN temporary_password_expires_at INTEGER');
+    }
+    this.db.exec('CREATE TABLE IF NOT EXISTS password_reset_audit (' +
+      'id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER NOT NULL, account_id INTEGER NOT NULL, room_id INTEGER NOT NULL,' +
+      'action TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER)');
 
     this.transaction(() => {
       if (this.getRoom(LEGACY_ROOM_ID)) return;
@@ -253,6 +261,36 @@ export class RoomDirectory {
     this.db.prepare('UPDATE accounts SET removed_at = ?, session_version = session_version + 1 WHERE id = ? AND removed_at IS NULL').run(Date.now(), id);
   }
 
+  private passwordAudit(actorId: number, account: Account, action: 'issued' | 'completed', expiresAt: number | null): void {
+    this.db.prepare('INSERT INTO password_reset_audit(actor_id,account_id,room_id,action,created_at,expires_at) VALUES (?,?,?,?,?,?)')
+      .run(actorId, account.id, account.room_id, action, Date.now(), expiresAt);
+    this.db.prepare('DELETE FROM password_reset_audit WHERE created_at < ?').run(Date.now() - 90 * 86_400_000);
+    this.db.exec('DELETE FROM password_reset_audit WHERE id IN (SELECT id FROM password_reset_audit ORDER BY id DESC LIMIT -1 OFFSET 5000)');
+  }
+
+  setTemporaryPassword(id: number, actorId: number, hash: string, expiresAt: number): Account | undefined {
+    return this.transaction(() => {
+      const updated = this.db.prepare('UPDATE accounts SET password_hash=?,temporary_password_expires_at=?,session_version=session_version+1 WHERE id=? AND removed_at IS NULL')
+        .run(hash, expiresAt, id);
+      if (!updated.changes) return undefined;
+      const account = this.getAccount(id)!;
+      this.passwordAudit(actorId, account, 'issued', expiresAt);
+      return account;
+    });
+  }
+
+  completeTemporaryPassword(id: number, expectedVersion: number, hash: string): Account | undefined {
+    return this.transaction(() => {
+      const updated = this.db.prepare('UPDATE accounts SET password_hash=?,temporary_password_expires_at=NULL,session_version=session_version+1 ' +
+        'WHERE id=? AND session_version=? AND temporary_password_expires_at>? AND removed_at IS NULL')
+        .run(hash, id, expectedVersion, Date.now());
+      if (!updated.changes) return undefined;
+      const account = this.getAccount(id)!;
+      this.passwordAudit(id, account, 'completed', null);
+      return account;
+    });
+  }
+
   listInvitations(roomId: number): InvitationRow[] {
     return this.db.prepare(
       'SELECT ' + invitationColumns + ' FROM invitations WHERE room_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ? ORDER BY id DESC',
@@ -332,7 +370,7 @@ export class RoomDirectory {
       let account: Account;
       if (existing) {
         this.db.prepare(
-          'UPDATE accounts SET alias = ?, password_hash = ?, role = ?, removed_at = NULL, session_version = session_version + 1 WHERE id = ?',
+          'UPDATE accounts SET alias = ?, password_hash = ?, role = ?, removed_at = NULL, temporary_password_expires_at = NULL, session_version = session_version + 1 WHERE id = ?',
         ).run(alias, hash, role, existing.id);
         account = this.getAccount(existing.id)!;
       } else {

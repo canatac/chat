@@ -1707,6 +1707,15 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     broadcast({ type: 'agendaChanged' });
   }
 
+  function revokeSessions(accountId: number): void {
+    guard.cancelUser(accountId);
+    const sockets = online.get(accountId);
+    online.delete(accountId);
+    if (sockets) for (const ws of sockets) disconnect(ws, 'Mot de passe réinitialisé. Reconnectez-vous.');
+    dropCallParticipant(accountId);
+    broadcastPresence();
+  }
+
   function archive(): void {
     guard.cancelAll();
     if (activeCall) {
@@ -1727,7 +1736,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     if (file) broadcast({ type: 'documentAnalysis', file: toPublicFile(file) });
     docsChanged();
   });
-  return { app, db, broadcast, connect, onlineUserIds, activateContact, removeMember, archive, guard, integrationNotification,
+  return { app, db, broadcast, connect, onlineUserIds, activateContact, removeMember, revokeSessions, archive, guard, integrationNotification,
     commandsDone: async () => { await recordingSegments.close(); while (commandTasks.size) await Promise.allSettled([...commandTasks]); } };
 }
 
@@ -1758,6 +1767,9 @@ export function createServer(config: Config, dataDir: string, analyzer?: Analyze
   app.post('/api/documents/batch', express.json({ limit: '1mb' }));
   app.use(express.json({ limit: '64kb' }));
   const { auth, resolveAccount, manageRoom } = mountRoomAdmin(app, config, directory, {
+    sessionsRevoked(accountId) {
+      for (const runtime of runtimes.values()) runtime.revokeSessions(accountId);
+    },
     memberChanged(roomId, account, invitationId) {
       const runtime = runtimes.get(roomId);
       if (!runtime) return;
