@@ -12,7 +12,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { addDays, agendaTimeZone, dateAndTime, shortDate, startOfWeek, timeOfDay } from '../agenda-time';
 import { api } from '../api';
 import { chatColors } from '../theme';
-import type { AgendaAssistantResponse, Meeting, MeetingArtifact, User } from '../types';
+import type { AgendaAssistantResponse, CalendarItem, Meeting, MeetingArtifact, User } from '../types';
+import CalendarDialog, { calendarWhen } from './CalendarDialog';
 import AgendaEditor from './AgendaEditor';
 import AgendaMeeting, { meetingStatus } from './AgendaMeeting';
 import MarkdownContent from './MarkdownContent';
@@ -28,6 +29,7 @@ interface Props {
   pending: number;
   revision: number;
   assistantResult: AgendaAssistantResponse | undefined;
+  focusDate?: { at: number };
 }
 
 type AgendaView = 'agenda' | 'invites' | 'assistant';
@@ -71,11 +73,15 @@ function MeetingList({ meetings, ownId, onSelect }: { meetings: Meeting[]; ownId
   );
 }
 
-export default function AgendaDrawer({ open, onClose, onCall, onRead, users, ownId, canInviteContacts, pending, revision, assistantResult }: Props) {
+export default function AgendaDrawer({ open, onClose, onCall, onRead, users, ownId, canInviteContacts, pending, revision, assistantResult, focusDate }: Props) {
   const [view, setView] = useState<AgendaView>('agenda');
   const [week, setWeek] = useState(startOfWeek);
   const [onlyMine, setOnlyMine] = useState(false);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
+  const [items, setItems] = useState<CalendarItem[]>([]);
+  const [calendarDetail, setCalendarDetail] = useState<CalendarItem>();
+  const [calendarError, setCalendarError] = useState('');
+  const [calendarLoading, setCalendarLoading] = useState(false);
   const [detail, setDetail] = useState<Meeting>();
   const [editor, setEditor] = useState<Editor>();
   const [prompt, setPrompt] = useState('');
@@ -103,6 +109,7 @@ export default function AgendaDrawer({ open, onClose, onCall, onRead, users, own
   function selectWeek(next: number) {
     if (week === next) return;
     setMeetings([]);
+    setItems([]);
     setWeek(next);
   }
 
@@ -113,6 +120,24 @@ export default function AgendaDrawer({ open, onClose, onCall, onRead, users, own
     setView('agenda');
     setRefresh((value) => value + 1);
   }
+
+  useEffect(() => {
+    if (!focusDate) return;
+    setWeek(startOfWeek(focusDate.at));
+    setView('agenda'); setDetail(undefined); setCalendarDetail(undefined); setOnlyMine(false);
+  }, [focusDate]);
+
+  useEffect(() => {
+    if (!open || view !== 'agenda' || activeId !== undefined) return;
+    const request = new AbortController();
+    setCalendarLoading(true); setCalendarError(''); setItems([]);
+    void api.calendar.list(week, addDays(week, 7), request.signal).then(({ items: values }) => {
+      if (!request.signal.aborted) setItems(values);
+    }).catch(() => {
+      if (!request.signal.aborted) setCalendarError('Impossible de charger les échéances et événements.');
+    }).finally(() => { if (!request.signal.aborted) setCalendarLoading(false); });
+    return () => request.abort();
+  }, [open, view, week, activeId, revision, refresh]);
 
   useEffect(() => {
     if (!assistantResult) return;
@@ -169,6 +194,7 @@ export default function AgendaDrawer({ open, onClose, onCall, onRead, users, own
 
   const visibleMeetings = onlyMine && view === 'agenda'
     ? meetings.filter((meeting) => meeting.participants.some(({ id }) => id === ownId)) : meetings;
+  const visibleItems = view === 'agenda' ? items.filter((item) => !onlyMine || item.createdBy === ownId) : [];
   const firstMorning = new Date(week);
   firstMorning.setHours(9);
   const defaultStart = Math.max(Math.ceil((Date.now() + 60_000) / 1_800_000) * 1_800_000, firstMorning.getTime());
@@ -186,7 +212,7 @@ export default function AgendaDrawer({ open, onClose, onCall, onRead, users, own
               <CalendarMonthOutlinedIcon />
             </Box>
             <Typography id="agenda-title" component="h2" variant="h6" sx={{ flex: 1, fontWeight: 730, color: chatColors.ink }}>
-              Agenda des appels
+              Agenda du salon
             </Typography>
             <IconButton onClick={onClose} aria-label="Fermer l’agenda"><CloseRoundedIcon /></IconButton>
           </Stack>
@@ -254,16 +280,36 @@ export default function AgendaDrawer({ open, onClose, onCall, onRead, users, own
                   <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
                     <Button size="small" onClick={() => selectWeek(startOfWeek())}>Aujourd’hui</Button>
                     <Button size="small" variant={onlyMine ? 'outlined' : 'text'} aria-pressed={onlyMine} onClick={() => setOnlyMine((value) => !value)}>
-                      Mes réunions
+                      Mes éléments
                     </Button>
                   </Stack>
                 </Stack>
               )}
               {loading && <LinearProgress aria-label="Chargement de l’agenda" sx={{ mb: 1 }} />}
+              {calendarLoading && view === 'agenda' && <LinearProgress aria-label="Chargement des échéances" sx={{ mb: 1 }} />}
+              {calendarError && view === 'agenda' && <Alert severity="error" sx={{ mb: 1 }}
+                action={<Button onClick={() => setRefresh((value) => value + 1)}>Réessayer</Button>}>{calendarError}</Alert>}
+              {!!visibleItems.length && <>
+                <Typography component="h3" variant="subtitle2" sx={{ mb: 1 }}>Échéances et événements</Typography>
+                <List disablePadding sx={{ display: 'grid', gap: 1, mb: 2 }}>
+                  {visibleItems.map((item) => <ListItem key={item.id} disablePadding>
+                    <ListItemButton onClick={() => setCalendarDetail(item)} sx={{ border: '1px solid ' + chatColors.border,
+                      bgcolor: chatColors.surface, borderRadius: 2, display: 'block' }}>
+                      <Stack direction="row" useFlexGap flexWrap="wrap" alignItems="center" sx={{ justifyContent: 'space-between', gap: 1 }}>
+                        <Typography sx={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{item.title}</Typography>
+                        <Chip size="small" label={item.kind === 'deadline' ? 'Échéance' : 'Événement'} />
+                      </Stack>
+                      <Typography variant="body2" sx={{ color: chatColors.muted, mt: 0.5 }}>{calendarWhen(item)}</Typography>
+                    </ListItemButton>
+                  </ListItem>)}
+                </List>
+                {!!visibleMeetings.length && <Typography component="h3" variant="subtitle2" sx={{ mb: 1 }}>Appels</Typography>}
+              </>}
               <MeetingList meetings={visibleMeetings} ownId={ownId} onSelect={select} />
-              {!loading && !error && !visibleMeetings.length && (
+              {!loading && !error && !visibleMeetings.length && !visibleItems.length &&
+                (view !== 'agenda' || (!calendarLoading && !calendarError)) && (
                 <Typography sx={{ color: chatColors.muted, py: 3, textAlign: 'center' }}>
-                  {view === 'invites' ? 'Aucune invitation en attente.' : 'Aucun appel prévu cette semaine.'}
+                  {view === 'invites' ? 'Aucune invitation en attente.' : 'Aucun élément prévu cette semaine.'}
                 </Typography>
               )}
             </>
@@ -274,6 +320,10 @@ export default function AgendaDrawer({ open, onClose, onCall, onRead, users, own
         <AgendaEditor meeting={editor.meeting} draft={editor.fromAssistant?.draft} unresolved={editor.fromAssistant?.unresolved}
           suggestedStart={defaultStart} users={users} ownId={ownId} onClose={() => setEditor(undefined)} onSaved={onSaved} />
       )}
+      {open && calendarDetail && <CalendarDialog key={calendarDetail.id} item={calendarDetail}
+        onClose={() => setCalendarDetail(undefined)}
+        onSaved={() => { setCalendarDetail(undefined); setRefresh((value) => value + 1); }}
+        onDeleted={() => setRefresh((value) => value + 1)} />}
     </>
   );
 }

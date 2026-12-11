@@ -3,6 +3,7 @@ import DoneAllRoundedIcon from '@mui/icons-material/DoneAllRounded';
 import DoneRoundedIcon from '@mui/icons-material/DoneRounded';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
+import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlined';
 import { Avatar, Box, Button, ButtonBase, CircularProgress, Link, Tooltip, Typography } from '@mui/material';
 import { Fragment, useState, type ReactNode } from 'react';
 import { api, saveFile } from '../api';
@@ -21,6 +22,7 @@ interface Props {
   receipt?: MessageReceipt;
   onUseFile?: (file: MessageFile, command: 'ask' | 'resume') => void;
   onOpenMiniApp?: (id: string) => void;
+  onCalendar?: (messageId: number) => void;
 }
 
 const hours = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -158,7 +160,7 @@ function ReceiptStatus({ receipt }: { receipt?: MessageReceipt }) {
   );
 }
 
-export default function MessageRow({ message, sender, own, groupStart, highlighted, receipt, onUseFile, onOpenMiniApp }: Props) {
+export default function MessageRow({ message, sender, own, groupStart, highlighted, receipt, onUseFile, onOpenMiniApp, onCalendar }: Props) {
   const time = hours.format(new Date(message.createdAt));
   const isBot = message.user.isBot;
   const author = own ? 'Vous' : isBot ? 'Assistant' : sender.name;
@@ -231,6 +233,8 @@ export default function MessageRow({ message, sender, own, groupStart, highlight
             ? <MarkdownContent content={message.content} />
             : <MessageText content={message.content} mentions={message.mentions ?? []} />)}
           {message.apps?.map((app) => <MiniAppCard key={app.id} app={app} onOpen={onOpenMiniApp} />)}
+          {message.calendarSuggested && onCalendar && <Button size="small" startIcon={<EventAvailableOutlinedIcon />}
+            onClick={() => onCalendar(message.id)} sx={{ mt: 1 }}>Ajouter au calendrier</Button>}
           {files.length > 0 && (
             <Box sx={{ display: 'grid', minWidth: 0, gap: 0.7, mt: attachmentOnly ? 0 : 0.8 }}>
               {files.map((file) => <FileDownload key={file.id} file={file} onUseFile={onUseFile} />)}

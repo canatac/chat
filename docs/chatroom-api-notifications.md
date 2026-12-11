@@ -43,6 +43,8 @@ Avec la même `Idempotency-Key` et le même contenu normalisé, une nouvelle req
 
 ## Plafonds et erreurs
 
+Une notification contenant une date propose un ajout au calendrier du salon après confirmation d’un membre. Le champ facultatif **calendarEvents** (1 à 6 éléments, dans le budget JSON de 16 Kio) permet de fournir des dates explicites et des identifiants stables. Voir le [contrat et les exemples](chatroom-notifications-calendrier.md). Les clients existants restent compatibles.
+
 | Ressource | Plafond |
 | --- | --- |
 | Requêtes de service, lectures incluses | 30/min/token ; 60/min/salon ; 120/min pour le serveur entier |

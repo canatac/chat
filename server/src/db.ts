@@ -9,6 +9,8 @@ import type { DocumentIssue } from './documents/issues.js';
 import { RecordingStore } from './recordings/store.js';
 import { MiniAppStore } from './miniapps/store.js';
 import { IntegrationError } from './integrations/store.js';
+import { CalendarStore } from './calendar/store.js';
+import type { NotificationMetadata } from './calendar/schema.js';
 
 export interface UserRow {
   id: number;
@@ -153,6 +155,7 @@ export interface UsageRow {
 export class DB {
   private db: DatabaseSync;
   readonly agenda: AgendaStore;
+  readonly calendar: CalendarStore;
   readonly receipts: MessageReceipts;
   readonly security: SecurityStore;
   readonly recordingSegments: RecordingStore;
@@ -311,6 +314,7 @@ export class DB {
       this.db.exec("ALTER TABLE messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '[]'");
     }
     this.agenda = new AgendaStore(this.db);
+    this.calendar = new CalendarStore(this.db);
     this.receipts = new MessageReceipts(this.db);
     this.security = new SecurityStore(this.db);
     this.recordingSegments = new RecordingStore(this.db);
@@ -390,11 +394,12 @@ export class DB {
     return { messageId: row.message_id, notifiedUsers: row.recipient_count, replayed: true };
   }
 
-  createIntegrationMessage(tokenId: string, key: string | undefined, hash: string, content: string, recipients: ReadonlyMap<number, MentionKind>) {
+  createIntegrationMessage(tokenId: string, key: string | undefined, hash: string, content: string, recipients: ReadonlyMap<number, MentionKind>, metadata?: NotificationMetadata) {
     return this.transaction(() => {
       const previous = key ? this.integrationDelivery(tokenId, key, hash) : undefined;
       if (previous) return { ...previous, row: undefined, notifications: [] };
       const row = this.insertMessage(this.getBot().id, content);
+      if (metadata) this.calendar.saveMetadata(row.id, metadata);
       const notifications = this.createMentionNotifications(row.id, recipients);
       this.db.prepare('DELETE FROM integration_deliveries WHERE created_at<=?').run(Date.now() - 86_400_000);
       if (key) {

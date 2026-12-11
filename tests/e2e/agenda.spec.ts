@@ -19,7 +19,7 @@ async function signIn(page: Page, base: string, name: string): Promise<Account> 
   return account;
 }
 
-test('planifie un appel depuis le prompt et ouvre son compte rendu depuis l’agenda sur mobile', async ({ browser }) => {
+test('planifie un appel avec l’assistant de l’agenda et ouvre son compte rendu sur mobile', async ({ browser }) => {
   const { createServer } = await import('../../server/dist/app.js');
   const { loadConfig } = await import('../../server/dist/config.js');
   const { DB } = await import('../../server/dist/db.js');
@@ -64,10 +64,12 @@ test('planifie un appel depuis le prompt et ouvre son compte rendu depuis l’ag
       }
     });
 
-    const composer = page.getByRole('textbox', { name: 'Écrire un message' });
     const entry = 'Planifie un point de suivi avec Noémie.';
-    await composer.fill('/agenda ' + entry);
-    await composer.press('Enter');
+    await page.getByRole('button', { name: 'Agenda', exact: true }).tap();
+    const agenda = page.getByRole('dialog', { name: 'Agenda du salon' });
+    await agenda.getByRole('button', { name: 'Assistant', exact: true }).tap();
+    await agenda.getByRole('textbox', { name: 'Demande à l’assistant' }).fill(entry);
+    await agenda.getByRole('button', { name: 'Envoyer', exact: true }).tap();
     const editor = page.getByRole('dialog', { name: 'Planifier un appel' });
     await expect(editor).toBeVisible();
     await expect(editor.getByRole('textbox', { name: 'Titre' })).toHaveValue(draft.title);
@@ -86,13 +88,12 @@ test('planifie un appel depuis le prompt et ouvre son compte rendu depuis l’ag
     expect(createdResponse.status()).toBe(201);
     meeting = (await createdResponse.json()).meeting as Meeting;
     expect(meeting.startsAt).toBeGreaterThanOrEqual(startsAt + 45 * 60_000);
-    const agenda = page.getByRole('dialog', { name: 'Agenda des appels' });
     await expect(agenda.getByRole('heading', { name: 'Point de suivi' })).toBeVisible();
 
     const invitation = guestPage.getByRole('button', { name: 'Agenda, 1 en attente' });
     await expect(invitation).toBeInViewport();
     await invitation.tap();
-    const guestAgenda = guestPage.getByRole('dialog', { name: 'Agenda des appels' });
+    const guestAgenda = guestPage.getByRole('dialog', { name: 'Agenda du salon' });
     await guestAgenda.getByRole('button', { name: 'Invitations (1)' }).tap();
     await guestAgenda.getByRole('button', { name: /Point de suivi/ }).tap();
     const accept = guestAgenda.getByRole('button', { name: 'Accepter' });
@@ -142,8 +143,10 @@ test('planifie un appel depuis le prompt et ouvre son compte rendu depuis l’ag
     await readReport(agenda);
     await agenda.getByRole('button', { name: 'Fermer l’agenda' }).tap();
     await expect(page.getByRole('log', { name: 'Messages' }).getByText(entry)).toHaveCount(0);
-    await composer.fill('/agenda Ai-je un compte rendu pour le point de suivi ?');
-    await composer.press('Enter');
+    await page.getByRole('button', { name: 'Agenda', exact: true }).tap();
+    await agenda.getByRole('button', { name: 'Assistant', exact: true }).tap();
+    await agenda.getByRole('textbox', { name: 'Demande à l’assistant' }).fill('Ai-je un compte rendu pour le point de suivi ?');
+    await agenda.getByRole('button', { name: 'Envoyer', exact: true }).tap();
     await expect(agenda.getByText('1 réunion avec un compte rendu disponible.')).toBeVisible();
     await expect(agenda.locator('strong').getByText('1 réunion', { exact: true })).toBeVisible();
     await agenda.getByRole('button', { name: /Point de suivi/ }).tap();
@@ -197,7 +200,7 @@ for (const layout of [
       await signIn(guestPage, base, 'Noémie');
 
       await press(page.getByRole('button', { name: 'Agenda', exact: true }));
-      const agenda = page.getByRole('dialog', { name: 'Agenda des appels' });
+      const agenda = page.getByRole('dialog', { name: 'Agenda du salon' });
       await press(agenda.getByRole('button', { name: 'Planifier' }));
       const editor = page.getByRole('dialog', { name: 'Planifier un appel' });
       await editor.getByRole('textbox', { name: 'Titre' }).fill('Revue ouverte');

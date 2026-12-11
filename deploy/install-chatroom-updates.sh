@@ -7,6 +7,11 @@ patch_dir="$release_dir/patches"
 manifest="$patch_dir/manifest.tsv"
 die() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 command -v git >/dev/null || die 'Git est requis.'
+# Les archives calendrier transportent leurs commits dans un bundle.
+# Les anciens paquets audio/API conservent le parcours patches/manifest.tsv.
+if [[ -f "$release_dir/../notification-calendar.bundle" ]]; then
+  exec bash "$release_dir/install-calendar-bundle.sh" "${1:-.}"
+fi
 [[ -f "$manifest" ]] || die 'Exécuter le script fourni dans le ZIP de rattrapage, à côté du dossier patches.'
 repo=$(git -C "${1:-.}" rev-parse --show-toplevel 2>/dev/null) || die 'Indiquer le chemin du dépôt chat en argument.'
 git_dir=$(git -C "$repo" rev-parse --absolute-git-dir)

@@ -5,6 +5,7 @@ import type { SecurityPolicy, SecurityState } from './types';
 import type { DocumentServiceHealth } from './types';
 import type { MiniAppSummary, MiniAppDetail, MiniAppAnswers } from './types';
 import type { RoomApiToken } from './types';
+import type { CalendarInput, CalendarItem, CalendarDraft } from './types';
 
 interface FileListRequest {
   query: string;
@@ -113,6 +114,18 @@ async function miniAppDownload(id: string, kind: 'page' | 'export', signal?: Abo
 }
 
 export const api = {
+  calendar: {
+    drafts: (messageId: number, signal?: AbortSignal) =>
+      req<{ drafts: CalendarDraft[] }>('/api/messages/' + messageId + '/calendar-drafts', { signal }),
+    list: (from: number, until: number, signal?: AbortSignal) =>
+      req<{ items: CalendarItem[] }>('/api/calendar/items?from=' + from + '&until=' + until, { signal }),
+    add: (messageId: number, draftId: string, input: CalendarInput) =>
+      req<{ item: CalendarItem; created: boolean }>('/api/messages/' + messageId + '/calendar-items',
+        { method: 'POST', body: JSON.stringify({ ...input, draftId }) }),
+    edit: (id: string, input: CalendarInput) =>
+      req<{ item: CalendarItem }>('/api/calendar/items/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(input) }),
+    delete: (id: string) => req<void>('/api/calendar/items/' + encodeURIComponent(id), { method: 'DELETE' }),
+  },
   miniApps: {
     importZip: (file: File, ttlHours: number) => {
       const body = new FormData(); body.append('file', file); body.append('ttlHours', String(ttlHours));

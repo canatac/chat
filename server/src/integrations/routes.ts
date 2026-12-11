@@ -4,9 +4,11 @@ import type { RoomDirectory } from '../rooms.js';
 import type { FileResources } from '../documents/resources.js';
 import { DocumentError } from '../documents/limits.js';
 import { IntegrationError, INTEGRATION_LIMITS, digest, type TokenRow } from './store.js';
+import { notificationEvent } from '../calendar/schema.js';
 
 const ids = z.array(z.number().int().positive().safe()).min(1).max(INTEGRATION_LIMITS.recipients).refine((value) => new Set(value).size === value.length, 'Destinataires en double');
 const notification = z.object({ title: z.string().trim().min(1).max(160), message: z.string().trim().min(1).max(4000), recipients: z.union([z.literal('all'), ids]),
+  calendarEvents: z.array(notificationEvent).min(1).max(6).optional(),
   url: z.string().max(2000).url().refine((value) => { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password; }).optional() }).strict();
 export type NotificationRequest = z.infer<typeof notification>;
 interface Delivery { messageId: number; notifiedUsers: number; replayed: boolean }
@@ -54,11 +56,13 @@ export function mountIntegrationApi(app: Express, deps: Dependencies): void {
       const token = authorize(req);
       if (Buffer.byteLength(JSON.stringify(req.body ?? {})) > INTEGRATION_LIMITS.bodyBytes) throw new IntegrationError(413, 'Notification limitée à 16 Kio.');
       const body = notification.safeParse(req.body);
-      if (!body.success) throw new IntegrationError(400, 'Indiquer title, message et recipients ("all" ou 1 à 100 identifiants distincts du salon). URL HTTP(S) facultative.');
+      if (!body.success) throw new IntegrationError(400, 'Indiquer title, message et recipients ("all" ou 1 à 100 identifiants distincts du salon). URL HTTP(S) et 1 à 6 calendarEvents valides facultatifs.');
       const key = req.get('Idempotency-Key');
       if (key !== undefined && !/^[A-Za-z0-9._:-]{1,128}$/.test(key)) throw new IntegrationError(400, 'Idempotency-Key doit contenir 1 à 128 caractères ASCII : lettres, chiffres, point, tiret, deux-points ou soulignement.');
       const normalized = { ...body.data, recipients: Array.isArray(body.data.recipients) ? [...body.data.recipients].sort((a, b) => a - b) : body.data.recipients };
-      const hash = digest(JSON.stringify([normalized.title, normalized.message, normalized.recipients, normalized.url ?? null]));
+      const canonical: unknown[] = [normalized.title, normalized.message, normalized.recipients, normalized.url ?? null];
+      if (normalized.calendarEvents) canonical.push(normalized.calendarEvents);
+      const hash = digest(JSON.stringify(canonical));
       const sent = deps.send(token.room_id, token, normalized, key, hash);
       res.status(sent.replayed ? 200 : 201).json({ roomId: token.room_id, ...sent });
     } catch (cause) { error(res, cause); }

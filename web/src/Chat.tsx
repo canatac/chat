@@ -15,6 +15,7 @@ import ChatHeader, { type ConnectionStatus } from './components/ChatHeader';
 import DocDrawer from './components/DocDrawer';
 import MeetingDocumentDialog from './components/MeetingDocumentDialog';
 import MessageRow from './components/MessageRow';
+import CalendarDialog from './components/CalendarDialog';
 import NotificationsDrawer from './components/NotificationsDrawer';
 import SecurityControls from './components/SecurityControls';
 import { mentionLabel } from './systemNotifications';
@@ -97,6 +98,8 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
   const [call, setCall] = useState<CallInfo | null>(null);
   const [callMeeting, setCallMeeting] = useState<Meeting>();
   const [agendaOpen, setAgendaOpen] = useState(false);
+  const [agendaFocus, setAgendaFocus] = useState<{ at: number }>();
+  const [calendarMessage, setCalendarMessage] = useState<number>();
   const [agendaResult, setAgendaResult] = useState<AgendaAssistantResponse>();
   const [agendaRevision, setAgendaRevision] = useState(0);
   const [pendingInvitations, setPendingInvitations] = useState(0);
@@ -118,6 +121,11 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
   const openMiniApp = useCallback((id: string) => {
     const show = () => { setMiniAppId(id); setMiniAppsOpen(true); };
     // Les modales du chat sont hors du contenu natif plein écran de l'appel.
+    if (window.document.fullscreenElement && window.document.exitFullscreen) void window.document.exitFullscreen().then(show, show);
+    else show();
+  }, []);
+  const openCalendar = useCallback((messageId: number) => {
+    const show = () => setCalendarMessage(messageId);
     if (window.document.fullscreenElement && window.document.exitFullscreen) void window.document.exitFullscreen().then(show, show);
     else show();
   }, []);
@@ -574,6 +582,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
                         highlighted={highlighted?.id === message.id}
                         receipt={receipts.get(message.id)}
                         onOpenMiniApp={openMiniApp}
+                        onCalendar={openCalendar}
                         onUseFile={(file, command) => setDocumentRequest((previous) => ({ nonce: (previous?.nonce ?? 0) + 1, file, command }))}
                       />
                     </Fragment>
@@ -636,7 +645,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
       <NotificationsDrawer open={notificationsOpen} onClose={() => setNotificationsOpen(false)} feed={feed}
         opening={openingNotification} openError={notificationError} onOpenMessage={(item) => void openNotification(item)} />
       {feed.toast && (
-        <Snackbar key={feed.toast.id} open={!notificationsOpen} autoHideDuration={5500} onClose={dismissToast}
+        <Snackbar key={feed.toast.id} open={!notificationsOpen && calendarMessage === undefined && !agendaOpen} autoHideDuration={5500} onClose={dismissToast}
           anchorOrigin={{ horizontal: 'right', vertical: 'top' }} sx={{ mt: { xs: 7, sm: 8 } }}>
           <Alert severity="info" role="status" sx={{ alignItems: 'center', maxWidth: '100%', overflowWrap: 'anywhere' }}
             action={<Button color="inherit" size="small" onClick={() => { if (feed.toast) void openNotification(feed.toast); }}>Voir</Button>}>
@@ -656,7 +665,14 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
       <DocDrawer open={docOpen} onClose={() => setDocOpen(false)} socket={socket} />
       <AgendaDrawer open={agendaOpen} onClose={() => setAgendaOpen(false)} users={users} ownId={user.id} canInviteContacts={canInviteContacts}
         onCall={openMeetingCall} onRead={setDocument}
-        pending={pendingInvitations} revision={agendaRevision} assistantResult={agendaResult} />
+        pending={pendingInvitations} revision={agendaRevision} assistantResult={agendaResult} focusDate={agendaFocus} />
+      {calendarMessage !== undefined && <CalendarDialog key={calendarMessage} messageId={calendarMessage} onClose={() => setCalendarMessage(undefined)}
+        onSaved={() => setAgendaRevision((value) => value + 1)}
+        onShowAgenda={(item) => {
+          setCalendarMessage(undefined);
+          setAgendaFocus({ at: item.startsAt });
+          setAgendaOpen(true);
+        }} />}
       {(user.role === 'admin' || user.role === 'superadmin') && <AdminDialog open={statsOpen} onClose={() => setStatsOpen(false)} />}
       <CallDialog
         open={callOpen}
@@ -670,7 +686,8 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
         onRead={setDocument}
         onCallChange={setCall}
         chat={(visible, retract) => <CallChatPanel visible={visible} messages={messages} users={users} user={user} socket={socket}
-          typing={typing} assistantResponding={activity.assistantResponding} onPublished={publish} onTyping={reportTyping} onClose={retract} onOpenMiniApp={openMiniApp} />}
+          typing={typing} assistantResponding={activity.assistantResponding} onPublished={publish} onTyping={reportTyping} onClose={retract}
+          onOpenMiniApp={openMiniApp} onCalendar={openCalendar} />}
       />
       <MiniAppsDialog open={miniAppsOpen} appId={miniAppId} onSelect={setMiniAppId} roomId={room.id} socket={socket}
         onClose={() => {

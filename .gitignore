@@ -7,3 +7,4 @@ data/
 *.tsbuildinfo
 test-results/
 playwright-report/
+__pycache__/
