@@ -7,6 +7,9 @@ patch_dir="$release_dir/patches"
 manifest="$patch_dir/manifest.tsv"
 die() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 command -v git >/dev/null || die 'Git est requis.'
+if [[ -f "$release_dir/../chatroom-update.bundle" ]]; then
+  exec bash "$release_dir/install-calendar-bundle.sh" "${1:-.}" "$release_dir/../chatroom-update.bundle"
+fi
 # Les archives calendrier transportent leurs commits dans un bundle.
 # Les anciens paquets audio/API conservent le parcours patches/manifest.tsv.
 if [[ -f "$release_dir/../notification-calendar.bundle" ]]; then

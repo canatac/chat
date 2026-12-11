@@ -100,6 +100,24 @@ class CalendarInstallerTests(unittest.TestCase):
         self.assertEqual((self.repo / ".env").read_text(), "PRIVATE_VALUE=kept\n")
         self.assertEqual((self.repo / "data" / "keep.txt").read_text(), "existing data\n")
 
+    def test_generic_bundle_selects_its_feature_branch(self):
+        self.git("branch", "feat/temporary-password", self.feature)
+        self.git("bundle", "create", str(self.release / "chatroom-update.bundle"),
+                 self.base + "..feat/temporary-password")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.git("branch", "--show-current").stdout.strip().startswith("update/temporary-password-"))
+        self.assertEqual((self.repo / "app.txt").read_text(), "calendar\n")
+
+    def test_bundle_with_multiple_heads_is_refused(self):
+        self.git("branch", "feat/temporary-password", self.feature)
+        self.git("bundle", "create", str(self.release / "chatroom-update.bundle"),
+                 self.base + "..feat/temporary-password", "feat/notification-calendar")
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("exactement une branche", result.stderr)
+        self.unchanged(self.base, "master")
+
 
 if __name__ == "__main__":
     unittest.main()
