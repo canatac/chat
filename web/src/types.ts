@@ -99,6 +99,29 @@ export interface CalendarDraft extends CalendarInput {
   existing: CalendarItem | null;
 }
 
+export interface CalendarHistoryDraft extends Omit<CalendarDraft, 'existing'> {
+  messageId: number;
+  senderName: string;
+  messageCreatedAt: number;
+  groupKey: string;
+}
+
+export interface CalendarHistoryPage {
+  proposals: CalendarHistoryDraft[];
+  scanned: number;
+  duplicates: number;
+  through: number;
+  nextBefore: number;
+  hasMore: boolean;
+}
+
+export interface CalendarHistoryResult {
+  draftId: string;
+  status: 'created' | 'existing' | 'meeting';
+  item?: CalendarItem;
+  meetingId?: number;
+}
+
 export interface MessageReceipt {
   messageId: number;
   received: number;
