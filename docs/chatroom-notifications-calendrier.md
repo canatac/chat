@@ -84,7 +84,28 @@ Le répertoire de travail doit être propre avant git pull. La configuration et 
 
 Pour tester avant fusion, utiliser la branche **feat/notification-calendar** dans un environnement de recette. Ne pas superposer cette version à un ancien dépôt qui n’aurait pas encore reçu les mises à jour de la PR #41.
 
-### Installation depuis l’archive avec conservation de Git
+### Installation par le script de l’archive corrigée
+
+Depuis le dépôt existant, si le dossier extrait est son voisin :
+
+~~~bash
+cd ~/chat
+bash ../chatroom-notifications-calendrier/deploy/install-chatroom-updates.sh .
+~~~
+
+Le script détecte le bundle, refuse les opérations Git en cours et les changements locaux non enregistrés, puis prépare une branche **update/notification-calendar-<identifiant>**. Il préserve les commits plus récents grâce à une fusion vérifiée dans un worktree temporaire. En cas de conflit, les fichiers et HEAD du dépôt actif restent inchangés. Relancer sur une version déjà installée ne crée pas une nouvelle branche.
+
+Il conserve la configuration et les volumes de l’application et ne lance ni Docker ni un push automatiquement. Après réussite :
+
+~~~bash
+git push -u origin "$(git branch --show-current)"
+~~~
+
+Créer et fusionner la pull request de la branche affichée, puis reprendre la mise à jour de master et la reconstruction Compose décrites plus haut.
+
+Les anciennes archives audio/API restent compatibles avec leur manifeste de patchs. La première archive calendrier du 10 décembre contenait seulement cet ancien parcours ; utiliser l’archive corrigée pour l’installation par script.
+
+### Installation manuelle depuis l’archive avec conservation de Git
 
 L’archive livrée contient les sources et **notification-calendar.bundle**, qui transporte les commits de la fonctionnalité. Cette méthode permet de créer la branche et de la publier depuis une VM disposant déjà de ses accès GitHub, sans recopier les sources sur le dépôt ni employer git am.
 
