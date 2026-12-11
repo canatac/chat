@@ -12,6 +12,7 @@ import { chatColors } from '../theme';
 import type { Role, Room, RoomInvitation, RoomMember, User } from '../types';
 import InvitationLink from './InvitationLink';
 import RoomApiTokens from './RoomApiTokens';
+import TemporaryPasswordDialog from './TemporaryPasswordDialog';
 
 const roles: Record<Role, string> = { superadmin: 'Superadmin', admin: 'Admin', member: 'Membre' };
 const dateFormat = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' });
@@ -141,6 +142,7 @@ export default function RoomAdminDialog({ user, rooms, currentRoomId, onClose, o
   const [role, setRole] = useState<RoomInvitation['role']>('member');
   const [shareLink, setShareLink] = useState<{ id: number; expiresAt: number; href: string } | null>(null);
   const [editing, setEditing] = useState<RoomMember | null>(null);
+  const [passwordMember, setPasswordMember] = useState<RoomMember>();
   const [confirm, setConfirm] = useState<{ title: string; detail: string; action: () => Promise<void> } | null>(null);
   const visibleMembers = filterContacts(members, { inputValue: contactQuery, getOptionLabel: (member) => member.name });
 
@@ -177,6 +179,7 @@ export default function RoomAdminDialog({ user, rooms, currentRoomId, onClose, o
   }, [selected, refresh, isSuperadmin, onRoomsLoaded]);
 
   function selectRoom(roomId: number) {
+    setPasswordMember(undefined);
     setSelected(roomId);
     setShareLink(null);
     setContactQuery('');
@@ -389,6 +392,9 @@ export default function RoomAdminDialog({ user, rooms, currentRoomId, onClose, o
                         <Box sx={{ minWidth: 0, flex: 1 }}>
                           <Typography variant="body2" sx={{ fontWeight: 700, ...wrapText }}>{member.name}{member.id === user.id ? ' (vous)' : ''}</Typography>
                           {member.email && <Typography variant="caption" sx={{ color: chatColors.muted, ...wrapText }}>{member.email}</Typography>}
+                          {member.temporaryPasswordExpiresAt && <Typography variant="caption" sx={{ display: 'block', color: chatColors.muted }}>
+                            {member.temporaryPasswordExpiresAt <= Date.now() ? 'Mot de passe temporaire expiré' : 'Changement de mot de passe en attente'}
+                          </Typography>}
                         </Box>
                         <Chip size="small" variant="outlined" label={roles[member.role]} />
                       </Stack>
@@ -403,6 +409,12 @@ export default function RoomAdminDialog({ user, rooms, currentRoomId, onClose, o
                           >
                             Modifier
                           </Button>
+                          {member.id !== user.id && member.role !== 'superadmin' && (
+                            <Button size="small" aria-label={'Réinitialiser le mot de passe de ' + member.name} disabled={busy}
+                              onClick={() => setPasswordMember(member)} sx={{ ...sentenceButton, minHeight: 44 }}>
+                              Mot de passe temporaire
+                            </Button>
+                          )}
                           {member.id !== user.id && member.role !== 'superadmin' && (
                             <Button
                               size="small"
@@ -449,6 +461,9 @@ export default function RoomAdminDialog({ user, rooms, currentRoomId, onClose, o
           }, true)}
         />
       )}
+      {passwordMember && room && <TemporaryPasswordDialog roomId={room.id} member={passwordMember}
+        onClose={() => setPasswordMember(undefined)}
+        onGenerated={(member) => setMembers((previous) => previous.map((item) => item.id === member.id ? member : item))} />}
       {confirm && (
         <Dialog open onClose={busy ? undefined : () => setConfirm(null)} fullWidth maxWidth="xs" aria-labelledby="confirm-room-admin-title">
           <DialogTitle id="confirm-room-admin-title">{confirm.title}</DialogTitle>
