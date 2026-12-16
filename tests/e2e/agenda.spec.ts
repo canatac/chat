@@ -115,6 +115,9 @@ test('planifie un appel avec l’assistant de l’agenda et ouvre son compte ren
     expect(call.meetingId).toBe(meeting.id);
     const filename = 'rapport-e2e.md';
     fs.writeFileSync(path.join(dir, 'uploads', filename), reportText);
+    const original = 'Transcription de la réunion. '.repeat(5);
+    fs.writeFileSync(path.join(dir, 'uploads', 'notes.txt'), original);
+    ctx.db.insertFile(organizer.user.id, null, 'notes.txt', 'text/plain', Buffer.byteLength(original), 'notes.txt', call.id, null, 'transcript');
     ctx.db.insertFile(organizer.user.id, null, filename, 'text/markdown', Buffer.byteLength(reportText), filename, call.id, null, 'report');
     ctx.broadcast({ type: 'docsChanged' });
 
@@ -141,6 +144,7 @@ test('planifie un appel avec l’assistant de l’agenda et ouvre son compte ren
     await activeCall.getByRole('button', { name: "Terminer l'appel" }).tap();
     await callWindow.getByRole('button', { name: 'Fermer', exact: true }).tap();
     await readReport(agenda);
+    await expect(agenda.getByRole('button', { name: 'Régénérer le compte rendu' })).toBeVisible();
     await agenda.getByRole('button', { name: 'Fermer l’agenda' }).tap();
     await expect(page.getByRole('log', { name: 'Messages' }).getByText(entry)).toHaveCount(0);
     await page.getByRole('button', { name: 'Agenda', exact: true }).tap();

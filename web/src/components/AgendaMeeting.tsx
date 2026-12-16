@@ -1,3 +1,4 @@
+import MeetingFileActions from './MeetingFileActions';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
@@ -46,7 +47,10 @@ export default function AgendaMeeting({ meeting, ownId, users, canInviteContacts
   const response = meeting.participants.find(({ id }) => id === ownId)?.response;
   const canRespond = response && meeting.organizerId !== ownId && ['scheduled', 'live'].includes(meeting.status);
   const openCall = meeting.canEnter;
-  const transcript = meeting.artifacts.find(({ kind }) => kind === 'transcript');
+  const hasOutput = (source: MeetingArtifact, kind: 'transcript' | 'report') =>
+    meeting.artifacts.some((item) => item.kind === kind && (item.sourceFileId === source.id
+      || (!item.sourceFileId && item.callId === source.callId && meeting.artifacts.filter((f) =>
+        f.callId === source.callId && f.kind === source.kind).length === 1)));
   const report = meeting.artifacts.find(({ kind }) => kind === 'report');
   const end = meeting.startsAt + meeting.durationMinutes * 60_000;
   const zone = agendaTimeZone();
@@ -153,16 +157,12 @@ export default function AgendaMeeting({ meeting, ownId, users, canInviteContacts
                   {artifactLabel[file.kind]}
                 </Link>
                 <Typography variant="caption" component="div" sx={{ color: chatColors.muted, overflowWrap: 'anywhere' }}>{file.name}</Typography>
+                {(file.kind === 'transcript' || (file.kind === 'recording' && !hasOutput(file, 'transcript'))) &&
+                  <MeetingFileActions file={file} hasReport={hasOutput(file, 'report')} onRead={onRead} onChanged={() => onChanged()} />}
               </Box>
             </Box>
           ))}
         </Stack>
-        {!report && transcript && (
-          <Button sx={{ mt: 1 }} size="small" variant="outlined" disabled={busy}
-            onClick={() => void run(async () => { await api.derive(transcript.id, 'cr'); onChanged(); })}>
-            Générer le compte rendu
-          </Button>
-        )}
       </Box>
       {meeting.canEdit && (
         <Box><Button color="error" disabled={busy} onClick={() => setCancel(true)}>Annuler la réunion</Button></Box>

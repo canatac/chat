@@ -470,14 +470,16 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
     }
   };
 
-  const runFileAction = async (action: () => Promise<unknown>, fallback: string) => {
+  const runFileAction = async (action: () => Promise<{ file: FileItem }>, fallback: string) => {
     setMenu(null);
     setActionError(null);
-    setActionNotice(null);
+    setActionNotice('Traitement du document en cours…');
     try {
-      await action();
+      const { file } = await action();
+      setActionNotice('Document disponible dans les fichiers du salon — ' + file.name);
       reload();
     } catch (error) {
+      setActionNotice(null);
       setActionError(errorMessage(error, fallback));
     }
   };
@@ -1026,7 +1028,8 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
                 <ListItemIcon><RecordVoiceOverIcon fontSize="small" /></ListItemIcon>Transcrire (STT)
               </MenuItem>
             )}
-            {/transcription/i.test(menuTarget.item.name) && (
+            {(menuTarget.item.artifact === 'transcript' || menuTarget.item.mime.startsWith('audio/') ||
+              (!menuTarget.item.artifact && /transcription.*\.txt$/i.test(menuTarget.item.name))) && (
               <>
                 <MenuItem
                   onClick={() => {

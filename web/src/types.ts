@@ -65,6 +65,9 @@ export interface RoomInvitation {
 }
 
 export interface MessageFile {
+  callId?: number | null;
+  sourceFileId?: number | null;
+  artifact?: MeetingArtifact['kind'] | null;
   id: number;
   name: string;
   size: number;
@@ -199,6 +202,9 @@ export interface NotificationPage {
 }
 
 export interface FileItem {
+  callId?: number | null;
+  sourceFileId?: number | null;
+  artifact?: MeetingArtifact['kind'] | null;
   id: number;
   name: string;
   size: number;
@@ -309,6 +315,8 @@ export interface CallInfo {
 export type MeetingResponse = 'pending' | 'accepted' | 'tentative' | 'declined';
 
 export interface MeetingArtifact {
+  callId?: number | null;
+  sourceFileId?: number | null;
   id: number;
   name: string;
   mime: string;

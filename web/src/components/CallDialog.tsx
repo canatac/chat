@@ -209,7 +209,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
       const result = await upload.finish();
       setRecStatus('done'); setError(null);
       setNote(result.transcriptPending
-        ? 'Audio sauvegardé. La transcription cumulée et le compte rendu seront disponibles dans les documents.'
+        ? 'Audio sauvegardé. Retrouvez la transcription dans les documents dès la fin du traitement. Vous pouvez aussi demander un compte rendu depuis l’enregistrement.'
         : 'Audio sauvegardé dans les documents. Configurer le STT pour obtenir la transcription.');
     } catch (error) {
       setRecStatus('error');
@@ -249,7 +249,10 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
   useEffect(() => {
     return socket?.onMessage((event) => {
       const session = sessionRef.current;
-      if (event.type === 'callParticipantRemoved') {
+      if (event.type === 'callTranscript' && event.recordingId && event.recordingId === uploadRef.current?.recordingId
+        && typeof event.transcribed === 'number' && typeof event.failed === 'number') {
+        uploadRef.current.updateTranscript(event.transcribed, event.failed);
+      } else if (event.type === 'callParticipantRemoved') {
         removalVersion.current++;
         if (session?.callId === event.callId || !session) {
           closeSession();
@@ -296,7 +299,12 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
         session.startRecording((blob) => upload.push(blob));
         localRecordingIdRef.current = recNow.id;
         setNote(null); setRecStatus('recording');
-      } catch (err) { setError(err instanceof Error ? err.message : 'Enregistrement impossible.'); }
+      } catch (err) {
+        uploadRef.current = null;
+        setError(err instanceof Error ? err.message : 'Enregistrement impossible.');
+        setRecStatus('error');
+        void api.calls.recordingStop(session.callId, recNow.id).then(({ call }) => onCallChange(call)).catch(() => {});
+      }
     }
   }, [call, joined, user.id, finalizeRecording, onCallChange]);
 
@@ -430,7 +438,14 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
   };
 
   const recChip = () => {
-    if (rec) return <Chip size="small" color="error" label={`REC — ${rec.startedBy.name}${recordingProgress.saved ? ` · ${recordingProgress.saved} segments sauvegardés` : ''}`} />;
+    if (rec) {
+      const current = rec.id === uploadRef.current?.recordingId;
+      const { saved, transcribed, failed } = recordingProgress;
+      const status = current && saved ? ' · ' + saved + (saved === 1 ? ' segment' : ' segments')
+        + (transcribed ? ' · ' + transcribed + (transcribed === 1 ? ' transcrit' : ' transcrits') : '')
+        + (failed ? ' · ' + failed + ' à reprendre' : '') : '';
+      return <Chip size="small" color="error" label={'REC — ' + rec.startedBy.name + status} />;
+    }
     if (recStatus === 'uploading') return <Chip size="small" color="warning" label="Envoi en cours…" />;
     if (recStatus === 'done') return <Chip size="small" color="success" label="Déposé ✓" />;
     if (recStatus === 'error') return <Chip size="small" color="error" label="Échec" />;

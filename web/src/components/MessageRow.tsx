@@ -11,6 +11,7 @@ import { chatColors } from '../theme';
 import type { Mention, Message, MessageFile, MessageReceipt, User } from '../types';
 import MarkdownContent from './MarkdownContent';
 import DocumentAnalysis from './DocumentAnalysis';
+import MeetingFileActions from './MeetingFileActions';
 import MiniAppCard from './MiniAppCard';
 
 interface Props {
@@ -88,6 +89,7 @@ function FileDownload({ file, onUseFile }: { file: MessageFile; onUseFile?: Prop
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const document = !/^(audio|video)\//.test(file.mime);
+  const kind = file.artifact ?? (file.mime.startsWith('audio/') ? 'recording' : null);
 
   const download = async () => {
     if (status === 'busy') return;
@@ -126,6 +128,7 @@ function FileDownload({ file, onUseFile }: { file: MessageFile; onUseFile?: Prop
           </ButtonBase>
         </span>
       </Tooltip>
+      {kind && kind !== 'summary' && <MeetingFileActions file={{ ...file, kind }} />}
       {document && <DocumentAnalysis analysis={file.analysis} details />}
       {document && onUseFile && <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.3 }}>
         <Button size="small" aria-label={'Résumer ' + file.name} onClick={() => onUseFile(file, 'resume')}>Résumer</Button>
