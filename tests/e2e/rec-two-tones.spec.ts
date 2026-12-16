@@ -11,7 +11,7 @@ import path from 'node:path';
 const PORT = 4199;
 const BASE = `http://127.0.0.1:${PORT}`;
 
-test.beforeAll(async () => {
+test.beforeEach(async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-e2e-'));
   const { createServer } = await import('../../server/dist/app.js');
   const { loadConfig } = await import('../../server/dist/config.js');
@@ -33,7 +33,7 @@ test.beforeAll(async () => {
   (globalThis as Record<string, unknown>).__dataDir = dataDir;
 });
 
-test.afterAll(async () => {
+test.afterEach(async () => {
   const ctx = (globalThis as Record<string, unknown>).__ctx as { close: () => Promise<void> } | undefined;
   const dataDir = (globalThis as Record<string, unknown>).__dataDir as string;
   await ctx?.close();
@@ -81,12 +81,35 @@ async function callApi(page: Page, method: string, url: string, body?: unknown) 
   );
 }
 
-test('deux voix dans un seul fichier (440 Hz + 880 Hz), REC lancé par A arrêté par B', async ({ browser }) => {
+for (const injectRemote of [false, true]) {
+test(injectRemote ? 'mixage local avec une piste distante injectée à la réception' :
+  'deux voix dans un seul fichier (440 Hz + 880 Hz), REC lancé par A arrêté par B', async ({ browser }) => {
   const ctxA = await browser.newContext({ permissions: ['microphone', 'camera'] });
   const ctxB = await browser.newContext({ permissions: ['microphone', 'camera'] });
   const pageA = await ctxA.newPage();
   const pageB = await ctxB.newPage();
 
+  if (injectRemote) {
+    // Isole le mixage, le dépôt et le décodage de la disponibilité du transport ICE.
+    await pageA.addInitScript(() => {
+      const Native = RTCPeerConnection;
+      window.RTCPeerConnection = class extends Native {
+        constructor() {
+          super({ iceServers: [] });
+          const audio = new AudioContext();
+          const source = audio.createOscillator();
+          const destination = audio.createMediaStreamDestination();
+          source.frequency.value = 880;
+          source.connect(destination);
+          source.start();
+          const track = destination.stream.getAudioTracks()[0];
+          this.addEventListener('track', (event) => {
+            if (event.track.kind === 'audio') Object.defineProperty(event, 'track', { value: track });
+          });
+        }
+      };
+    });
+  }
   await loginWithTone(pageA, 'AliceE2E', 440);
   await loginWithTone(pageB, 'BobE2E', 880);
 
@@ -186,3 +209,4 @@ test('deux voix dans un seul fichier (440 Hz + 880 Hz), REC lancé par A arrêt�
   await ctxA.close();
   await ctxB.close();
 });
+}

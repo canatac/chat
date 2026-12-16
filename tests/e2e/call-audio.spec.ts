@@ -10,7 +10,7 @@ test.beforeAll(async () => {
   const { DB } = await import('../../server/dist/db.js');
   const { hashPassword } = await import('../../server/dist/auth.js');
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'call-audio-'));
-  const seed = new DB(root); for (const name of ['Alice', 'Bob']) seed.createUser(name, hashPassword('password123')); seed.close();
+  const seed = new DB(root); for (const name of ['Alice', 'Bob', 'Chloé']) seed.createUser(name, hashPassword('password123')); seed.close();
   const runtime = createServer(loadConfig({ JWT_SECRET: 'browser-audio-tests', FILE_STORAGE_MIN_FREE_MB: '0' }), root);
   ctx = runtime; await new Promise<void>((resolve) => runtime.server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(runtime.server.address() as { port: number }).port}`;
@@ -171,3 +171,29 @@ test(presenter + ' partage avant l’arrivée du second participant, caméra, ar
   } finally { await a.close(); await b.close(); }
 });
 }
+
+test('deux écrans distants restent séparés et la mosaïque est volontaire', async ({ browser }) => {
+  const contexts = await Promise.all(['Alice', 'Bob', 'Chloé'].map(() => browser.newContext()));
+  try {
+    const [alice, bob, viewer] = await Promise.all(contexts.map((context) => context.newPage()));
+    await open(alice, 'Alice'); await videoSources(alice);
+    await alice.getByRole('button', { name: "Démarrer l'appel", exact: true }).click();
+    await alice.getByRole('button', { name: 'Partager mon écran', exact: true }).click();
+    await open(bob, 'Bob'); await videoSources(bob);
+    await bob.getByRole('button', { name: "Rejoindre l'appel", exact: true }).click();
+    await open(viewer, 'Chloé'); await videoSources(viewer);
+    await viewer.getByRole('button', { name: "Rejoindre l'appel", exact: true }).click();
+    const screen = viewer.locator('video');
+    await expect(screen).toHaveAttribute('aria-label', 'Écran de Alice');
+    await bob.getByRole('button', { name: 'Partager mon écran', exact: true }).click();
+    await viewer.getByRole('button', { name: 'Voir Écran de Bob' }).click();
+    await expect(screen).toHaveCount(1);
+    await expect(screen).toHaveAttribute('aria-label', 'Écran de Bob');
+    await viewer.getByRole('button', { name: 'Retour à la mosaïque' }).click();
+    await expect(screen).toHaveCount(2);
+    await viewer.getByRole('button', { name: 'Agrandir Écran de Bob' }).click();
+    await bob.getByRole('button', { name: "Arrêter le partage d'écran", exact: true }).click();
+    await expect(screen).toHaveAttribute('aria-label', 'Écran de Alice');
+    await alice.getByRole('button', { name: "Terminer l'appel", exact: true }).click();
+  } finally { await Promise.all(contexts.map((c) => c.close())); }
+});

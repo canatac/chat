@@ -31,6 +31,7 @@ interface Peer {
   pc: RTCPeerConnection;
   polite: boolean;
   makingOffer: boolean;
+  remoteReady: boolean;
   ignoreOffer: boolean;
   pendingCandidates: RTCIceCandidateInit[];
   remoteSet: boolean;
@@ -126,6 +127,7 @@ export class CallSession {
       pc,
       polite: this.userId < peerId,
       makingOffer: false,
+      remoteReady: false,
       ignoreOffer: false,
       pendingCandidates: [],
       remoteSet: false,
@@ -142,21 +144,7 @@ export class CallSession {
     if (this.screenStream) for (const t of this.screenStream.getTracks()) pc.addTrack(t, this.screenStream);
 
     // L'événement WebRTC regroupe les ajouts et retraits, y compris pendant une autre offre.
-    pc.onnegotiationneeded = async () => {
-      // Un seul émetteur initie la connexion. Firefox peut conserver les paramètres
-      // ICE d'une offre initiale annulée quand les deux côtés négocient à la fois.
-      if (!peer.polite && !pc.remoteDescription) return;
-      if (this.peers.get(peerId) !== peer || peer.makingOffer || pc.signalingState !== 'stable') return;
-      try {
-        peer.makingOffer = true;
-        await pc.setLocalDescription();
-        this.sendDescription(peerId, peer);
-      } catch (err) {
-        if (this.peers.get(peerId) === peer) console.error('negotiationneeded', err);
-      } finally {
-        peer.makingOffer = false;
-      }
-    };
+    pc.onnegotiationneeded = () => void this.negotiate(peerId, peer);
     pc.onicecandidate = (ev) => {
       if (this.peers.get(peerId) === peer && ev.candidate) this.sendSignal(peerId, { candidate: ev.candidate.toJSON() });
     };
@@ -166,7 +154,25 @@ export class CallSession {
     pc.onconnectionstatechange = () => {
       if (this.peers.get(peerId) === peer) this.onConnState(peerId);
     };
+    // La présence HTTP peut précéder la création de la session média. Les deux
+    // extrémités se signalent dès que leur gestionnaire WebSocket est prêt.
+    this.sendSignal(peerId, { media: peer.polite ? 'hello' : 'ready' });
     return peer;
+  }
+
+  private async negotiate(peerId: number, peer: Peer) {
+    const { pc } = peer;
+    // Un seul émetteur initie la connexion. Firefox peut conserver les paramètres
+    // ICE d’une offre initiale annulée quand les deux côtés négocient à la fois.
+    if (!pc.remoteDescription && (!peer.polite || !peer.remoteReady)) return;
+    if (this.peers.get(peerId) !== peer || peer.makingOffer || pc.signalingState !== 'stable') return;
+    try {
+      peer.makingOffer = true;
+      await pc.setLocalDescription();
+      this.sendDescription(peerId, peer);
+    } catch (err) {
+      if (this.peers.get(peerId) === peer) console.error('negotiationneeded', err);
+    } finally { peer.makingOffer = false; }
   }
 
   private sendDescription(peerId: number, peer: Peer): void {
@@ -280,7 +286,16 @@ export class CallSession {
     if (this.closed || from === this.userId || !data || typeof data !== 'object') return;
     const peer = this.peers.get(from) ?? this.createPeer(from);
     const pc = peer.pc;
-    const d = data as { sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit; videos?: VideoDescription[] };
+    const d = data as { media?: string; sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit; videos?: VideoDescription[] };
+    if (d.media === 'hello' && !peer.polite) {
+      this.sendSignal(from, { media: 'ready' });
+      return;
+    }
+    if (d.media === 'ready' && peer.polite && !peer.remoteReady && !pc.remoteDescription) {
+      peer.remoteReady = true;
+      await this.negotiate(from, peer);
+      return;
+    }
     try {
       if (d.sdp) {
         const readyForOffer = !peer.makingOffer && (pc.signalingState === 'stable' || peer.settingAnswer);
