@@ -60,6 +60,8 @@ export interface FileRow {
   created_at: number;
   folder_id: number | null;
   updated_at: number | null;
+  meeting_artifact: MeetingArtifactKind | null;
+  source_file_id: number | null;
   document_status: 'pending' | 'processing' | 'ready' | 'blocked';
   document_error: string | null;
   document_issue: string | null;
@@ -289,6 +291,7 @@ export class DB {
     for (const [col, def] of [
       ['folder_id', 'INTEGER REFERENCES folders(id) ON DELETE SET NULL'],
       ['updated_at', 'INTEGER'],
+      ['source_file_id', 'INTEGER REFERENCES files(id) ON DELETE SET NULL'],
       ['document_status', "TEXT NOT NULL DEFAULT 'pending'"],
       ['document_error', 'TEXT'],
       ['document_issue', 'TEXT'],
@@ -299,6 +302,7 @@ export class DB {
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_files_folder ON files(folder_id)');
     this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_files_source ON files(source_file_id);
       CREATE INDEX IF NOT EXISTS idx_files_document_status ON files(document_status, id);
       CREATE TABLE IF NOT EXISTS document_text (
         file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
@@ -453,10 +457,11 @@ export class DB {
     callId: number | null = null,
     folderId: number | null = null,
     meetingArtifact: MeetingArtifactKind | null = null,
+    sourceFileId: number | null = null,
   ): FileRow {
     const info = this.db
-      .prepare('INSERT INTO files (user_id, message_id, name, mime, size, path, call_id, folder_id, created_at, meeting_artifact) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(userId, messageId, name, mime, size, relPath, callId, folderId, Date.now(), meetingArtifact);
+      .prepare('INSERT INTO files (user_id, message_id, name, mime, size, path, call_id, folder_id, created_at, meeting_artifact, source_file_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(userId, messageId, name, mime, size, relPath, callId, folderId, Date.now(), meetingArtifact, sourceFileId);
     return this.getFileById(Number(info.lastInsertRowid)) as FileRow;
   }
 
@@ -589,6 +594,31 @@ export class DB {
 
   setRecordingFile(id: string, fileId: number): void {
     this.db.prepare('UPDATE recordings SET file_id = ? WHERE id = ?').run(fileId, id);
+  }
+
+  getRecordingByFile(id: number): RecordingRow | undefined {
+    return this.db.prepare('SELECT * FROM recordings WHERE file_id = ?').get(id) as unknown as RecordingRow | undefined;
+  }
+
+  lastCall(): CallRow | undefined {
+    return this.db.prepare('SELECT * FROM calls ORDER BY id DESC LIMIT 1').get() as unknown as CallRow | undefined;
+  }
+
+  callFiles(callId: number): FileRow[] {
+    return this.db.prepare("SELECT * FROM files WHERE call_id = ? AND meeting_artifact IN ('recording', 'transcript') ORDER BY id DESC")
+      .all(callId) as unknown as FileRow[];
+  }
+
+  transcriptFor(file: FileRow): FileRow | undefined {
+    const linked = this.db.prepare("SELECT * FROM files WHERE source_file_id = ? AND meeting_artifact = 'transcript' ORDER BY id DESC LIMIT 1")
+      .get(file.id) as unknown as FileRow | undefined;
+    if (linked || !file.call_id) return linked;
+    // Anciennes prises sans relation explicite, uniquement sur correspondance non ambiguë.
+    const files = this.callFiles(file.call_id);
+    const matches = files.filter((f) => f.meeting_artifact === 'transcript' && !f.source_file_id
+      && (f.name === 'Transcription — ' + file.name + '.txt' || f.name.startsWith('🎙️ Transcription — ' + file.name + ' (')));
+    if (files.filter((f) => f.meeting_artifact === 'recording' && f.name === file.name).length === 1 && matches.length === 1) return matches[0];
+    return undefined;
   }
 
   getActiveCall(): CallRow | undefined {

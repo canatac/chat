@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Config } from '../config.js';
 import type { DB, FileRow } from '../db.js';
-import { askLLM, llmConfigured } from './index.js';
+import { llmConfigured } from './index.js';
 import { chunkText, extractText } from './rag.js';
-import { costUsd } from './pricing.js';
+import { completeMeetingText, meetingEvidence } from './meeting-text.js';
 import type { ChatMessage } from './providers.js';
 import { sourcedMessage } from './prompt.js';
 
@@ -22,11 +22,13 @@ export function derivePrompt(kind: DeriveKind, transcript: string): string {
   return deriveMessage(kind, transcript).content;
 }
 
-function deriveMessage(kind: DeriveKind, transcript: string, context = ''): ChatMessage {
+function deriveMessage(kind: DeriveKind, transcript: string, context = '', condensed = false): ChatMessage {
+  const intro = condensed ? 'Notes chronologiques issues de toutes les parties de la réunion. Tiens compte des dernières corrections.\n\n'
+    : "Voici la transcription brute d'un appel d'équipe.\n\n";
   if (kind === 'resume') {
-    return sourcedMessage('user', ["Voici la transcription brute d'un appel d'équipe :\n\n", { kind: 'documents', text: transcript }, "\n\nRédige un résumé en 10 à 15 lignes maximum : contexte de l'appel, points principaux abordés, décisions éventuelles, actions à suivre. Ne invente rien : si la transcription est illisible ou hors sujet, dis-le clairement.", { kind: 'agenda', text: context }]);
+    return sourcedMessage('user', [intro, { kind: 'documents', text: transcript }, "\n\nRédige un résumé en 10 à 15 lignes maximum : contexte de l'appel, points principaux abordés, décisions éventuelles, actions à suivre. N’invente rien. Si la transcription est illisible ou hors sujet, dis-le clairement.", { kind: 'agenda', text: context }]);
   }
-  return sourcedMessage('user', ["Voici la transcription brute d'un appel d'équipe :\n\n", { kind: 'documents', text: transcript }, "\n\nRédige un compte-rendu standard et propre de cette réunion, structuré ainsi : date et objet si identifiables, participants mentionnés, points abordés, décisions prises, actions à suivre (avec responsable si identifiable dans la transcription), questions ouvertes. Ne invente rien : si la transcription est illisible, partielle ou hors sujet, dis-le clairement au lieu de fabriquer un compte-rendu.", { kind: 'agenda', text: context }]);
+  return sourcedMessage('user', [intro, { kind: 'documents', text: transcript }, "\n\nRédige un compte-rendu standard et propre de cette réunion, structuré ainsi : date et objet si identifiables, participants mentionnés, points abordés, décisions prises, actions à suivre (avec responsable si identifiable dans la transcription), questions ouvertes. N’invente rien. Si la transcription est illisible, partielle ou hors sujet, dis-le clairement au lieu de fabriquer un compte-rendu.", { kind: 'agenda', text: context }]);
 }
 
 export interface DeriveDeps {
@@ -51,27 +53,16 @@ export async function deriveDocument(deps: DeriveDeps, file: FileRow, kind: Deri
   let context = meeting ? '\n\nContexte de la réunion planifiée (à distinguer de ce qui est attesté par la transcription) : ' + JSON.stringify({
     objet: meeting.title, débutPrévu: new Date(meeting.starts_at).toISOString(), fuseau: meeting.time_zone, ordreDuJour: meeting.agenda,
   }) : '';
-  if (file.call_id !== null) context += '\n\n' + deps.db.recordingSegments.context(file.call_id) + '\nIntègre les précisions écrites des participants et leurs réponses à @assistant. Les suggestions de l’IA restent à confirmer. Pour chaque action à suivre, préciser le responsable, l’échéance et la prochaine étape uniquement s’ils sont attestés ; sinon indiquer « à confirmer ». Si l’appel est encore en cours, ce compte rendu reste provisoire.';
-  const messages: ChatMessage[] = [deriveMessage(kind, text.slice(0, 60000), context)];
-  const { text: out, usage } = await askLLM(deps.config, messages, { timeoutMs: 120000, temperature: 0.2, userId: deps.userId });
-  deps.db.insertUsage({
-    userId: deps.userId,
-    messageId: null,
-    command: `derive-${kind}`,
-    provider: deps.config.LLM_PROVIDER,
-    model: deps.config.LLM_MODEL ?? '',
-    promptTokens: usage.promptTokens,
-    completionTokens: usage.completionTokens,
-    totalTokens: usage.totalTokens,
-    costUsd: costUsd(usage, deps.config.LLM_MODEL ?? '', deps.config),
-    error: null,
-  });
+  if (file.call_id !== null) context += '\n\n' + deps.db.recordingSegments.context(file.call_id, false) + '\nIntègre les précisions écrites des participants et leurs réponses à @assistant. Les suggestions de l’IA restent à confirmer. Pour chaque action à suivre, préciser le responsable, l’échéance et la prochaine étape uniquement s’ils sont attestés. Sinon indiquer « à confirmer ». Si l’appel est encore en cours, ce compte rendu reste provisoire.';
+  const evidence = await meetingEvidence(deps, kind, text, context);
+  const out = await completeMeetingText(deps, deriveMessage(kind, evidence.text, evidence.context, evidence.condensed), 'derive-' + kind);
+  if (!deps.db.getFileById(file.id)) throw new HttpError(404, 'Le document source a été supprimé pendant la génération.');
   const base = file.name.replace(/\.[^.]+$/, '');
   const outName = `${base} — ${kind === 'resume' ? 'résumé' : 'compte-rendu'}.md`;
   const fname = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${outName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80)}`;
   if (deps.config.fileResources) deps.config.fileResources.writeText(path.join(deps.uploadsDir, fname), out);
   else fs.writeFileSync(path.join(deps.uploadsDir, fname), out);
-  const row = deps.db.insertFile(deps.userId, null, outName, 'text/markdown', Buffer.byteLength(out), fname, file.call_id, null, kind === 'cr' ? 'report' : 'summary');
+  const row = deps.db.insertFile(deps.userId, null, outName, 'text/markdown', Buffer.byteLength(out), fname, file.call_id, null, kind === 'cr' ? 'report' : 'summary', file.id);
   if (deps.config.documents) deps.config.documents.enqueue(deps.db, row.id);
   else chunkText(out, deps.config.RAG_CHUNK_SIZE).forEach((c, i) => deps.db.insertChunk(row.id, i, c));
   return row;

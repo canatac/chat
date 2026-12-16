@@ -27,6 +27,7 @@ export interface LLMConfig {
 export interface LLMResult {
   text: string;
   usage: Usage;
+  stopReason?: string;
 }
 
 export function toLLMConfig(cfg: Config): LLMConfig {
@@ -158,5 +159,8 @@ export async function chatCompletion(llm: LLMConfig, messages: ChatMessage[], op
   const json: unknown = await res.json();
   const text = isAnthropic ? parseAnthropicResponse(json) : parseOpenAIResponse(json);
   const usage = isAnthropic ? parseAnthropicUsage(json) : parseOpenAIUsage(json);
-  return { text, usage };
+  const reason = isAnthropic
+    ? (json as { stop_reason?: unknown }).stop_reason
+    : (json as { choices?: { finish_reason?: unknown }[] }).choices?.[0]?.finish_reason;
+  return typeof reason === 'string' ? { text, usage, stopReason: reason } : { text, usage };
 }
