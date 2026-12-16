@@ -82,8 +82,10 @@ export interface SttProgress {
 export type SttProgressCb = (p: SttProgress) => void;
 
 export function parseTranscriptionVerboseJson(json: unknown): TranscriptionResult {
-  const j = json as { text?: string; duration?: number; usage?: { duration?: number; seconds?: number; input_tokens?: number } };
-  if (!j || typeof j.text !== 'string') throw new Error('Réponse STT invalide (pas de texte)');
+  const j = json as { text?: string; segments?: unknown[]; duration?: number; usage?: { duration?: number; seconds?: number; input_tokens?: number } };
+  if (!j || typeof j.text !== 'string' || (!j.text.trim() && !(Array.isArray(j.segments) && j.segments.length === 0))) {
+    throw new Error('Réponse STT invalide (pas de texte)');
+  }
   const duration = j.duration ?? j.usage?.duration ?? j.usage?.seconds;
   const durationSeconds = typeof duration === 'number' && Number.isFinite(duration) && duration >= 0 ? duration : null;
   return { text: j.text.trim(), durationSeconds };

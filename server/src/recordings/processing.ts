@@ -63,7 +63,9 @@ export class RecordingProcessor {
         throw new HttpError(502, 'Transcription incomplète' + (code ? ' (' + code + ')' : '') + '. Parties à reprendre sur '
           + parts.length + ' — ' + (failed || 'fichiers absents') + '. Audio sauvegardé. Cliquez sur « Transcrire » pour reprendre les parties manquantes.');
       }
-      text = result.map((s) => s.transcript?.trim()).filter(Boolean).join('\n\n');
+      text = result.some((s) => s.transcript?.trim())
+        ? result.map((s) => s.transcript?.trim() || '[Partie ' + (s.idx + 1) + ' sans parole reconnue]').join('\n\n')
+        : '';
     } else {
       // Ancien enregistrement, média importé ou STT activé après le nettoyage des morceaux.
       try {

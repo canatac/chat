@@ -91,6 +91,7 @@ test('STT par prise, échecs multiples, reprise ciblée et CR depuis l’audio e
   const documents = await (await fetch(base + '/files', { headers: auth })).json() as { files: unknown[] };
   assert.equal(documents.files.length, 1);
   assert.equal(calls[2], 1, 'Une erreur ne bloque pas la suite');
+  assert.deepEqual(calls, [2, 2, 1], 'La finalisation doit reprendre chaque échec pendant que le STT est actif');
   const before = [...calls];
   retry = true;
   const [a, b, d] = await Promise.all(['transcribe', 'transcribe', 'derive'].map((route) => post('/files/' + file.id + '/' + route, { kind: 'cr' })));
@@ -121,4 +122,20 @@ test('STT par prise, échecs multiples, reprise ciblée et CR depuis l’audio e
   await post('/messages', { content: '@assistant CR du dernier appel' });
   await waitMessage(/^Le dernier appel/);
   assert.equal(prompts.length, 4);
+
+  const third = await (await post('/calls/start', { title: 'Revue finale' })).json() as { call: { id: number } };
+  const thirdPath = '/calls/' + third.call.id + '/recording';
+  const take = await (await post(thirdPath + '/start')).json() as { recordingId: string };
+  for (const index of [0, 1]) {
+    const put = await fetch(base + thirdPath + '/' + take.recordingId + '/segments/' + index,
+      { method: 'PUT', headers: { ...auth, 'Content-Type': 'audio/wav' }, body: wav });
+    assert.equal(put.status, 201);
+  }
+  await post('/calls/end', { callId: third.call.id });
+  assert.equal((await post(thirdPath + '/' + take.recordingId + '/complete', { segments: 2 })).status, 201);
+  const automatic = await waitMessage(/^📝 Compte rendu/);
+  assert.equal(automatic.files[0].artifact, 'report');
+  assert.equal(await download(automatic.files[0].id), expected);
+  assert.equal(prompts.length, 6);
+  assert.doesNotMatch(prompts[4], /Étape 3/);
 });
