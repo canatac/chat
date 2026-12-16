@@ -84,3 +84,90 @@ test('refus autoplay : le bouton reste disponible après échec puis relance vra
     await alice.getByRole('button', { name: "Terminer l'appel", exact: true }).click();
   } finally { await a.close(); await b.close(); }
 });
+
+async function videoSources(page: Page) {
+  await page.evaluate(() => {
+    const local = window as unknown as { share?: MediaStreamTrack; prompts: number; cancel?: boolean };
+    local.prompts = 0;
+    function video(width: number) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = 240;
+      const ctx = canvas.getContext('2d')!;
+      const paint = () => {
+        ctx.fillStyle = width === 640 ? '#2277cc' : '#cc4422'; ctx.fillRect(0, 0, width, 240);
+        ctx.fillStyle = '#fff'; ctx.fillText(String(performance.now()), 20, 20);
+      };
+      paint();
+      const stream = canvas.captureStream(10);
+      const timer = setInterval(() => stream.active ? paint() : clearInterval(timer), 100);
+      return stream;
+    }
+    // La négociation vidéo reste testable sur un hôte CI dépourvu de carte son.
+    const mic = new AudioContext().createMediaStreamDestination();
+    navigator.mediaDevices.getUserMedia = async (c) => c?.video ? video(320) : mic.stream;
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      local.prompts++;
+      if (local.cancel) throw new DOMException('Cancelled', 'NotAllowedError');
+      const stream = video(640);
+      local.share = stream.getVideoTracks()[0];
+      return stream;
+    };
+  });
+}
+
+for (const presenter of ['Alice', 'Bob']) {
+  const guest = presenter === 'Alice' ? 'Bob' : 'Alice';
+test(presenter + ' partage avant l’arrivée du second participant, caméra, arrêt navigateur et reprise', async ({ browser }) => {
+  const a = await browser.newContext(), b = await browser.newContext();
+  try {
+    const sender = await a.newPage(), viewer = await b.newPage();
+    await open(sender, presenter); await videoSources(sender);
+    await sender.getByRole('button', { name: "Démarrer l'appel", exact: true }).click();
+    const start = sender.getByRole('button', { name: 'Partager mon écran', exact: true });
+    await start.click();
+    await open(viewer, guest); await videoSources(viewer);
+    await viewer.getByRole('button', { name: "Rejoindre l'appel", exact: true }).click();
+    const videos = (page: Page) => page.locator('video').evaluateAll((nodes) =>
+      nodes.map((v) => (v.srcObject as MediaStream)?.getVideoTracks()[0]?.readyState === 'live' ?
+        v.getAttribute('aria-label') : 'piste absente').sort());
+    await expect.poll(() => videos(viewer), { timeout: 10000 }).toEqual(['Écran de ' + presenter]);
+    await expect.poll(() => videos(sender)).toEqual([]);
+    await sender.getByRole('button', { name: 'Afficher mon aperçu' }).click();
+    await expect.poll(() => videos(sender)).toEqual(['Votre écran partagé']);
+    await expect.poll(() => sender.locator('video').evaluate((node) => (node as HTMLVideoElement).videoWidth)).toBe(640);
+    await sender.getByRole('button', { name: 'Masquer mon aperçu' }).click();
+    await sender.getByRole('button', { name: 'Activer la caméra' }).click();
+    const mosaic = viewer.getByRole('button', { name: 'Retour à la mosaïque' });
+    await expect(mosaic).toBeVisible();
+    await expect.poll(() => videos(viewer)).toEqual(['Écran de ' + presenter]);
+    await viewer.getByRole('button', { name: 'Zoomer Écran de ' + presenter, exact: true }).click();
+    await expect(viewer.getByText('125 %', { exact: true })).toBeVisible();
+    await mosaic.click();
+    await expect.poll(() => videos(viewer)).toEqual(['Caméra de ' + presenter, 'Écran de ' + presenter]);
+    await viewer.getByRole('button', { name: 'Agrandir Écran de ' + presenter, exact: true }).click();
+    await sender.evaluate(() => {
+      const track = (window as unknown as { share: MediaStreamTrack }).share;
+      track.stop(); track.dispatchEvent(new Event('ended'));
+    });
+    await expect(start).toBeVisible();
+    await expect.poll(() => videos(viewer)).toEqual(['Caméra de ' + presenter]);
+    await expect(viewer.getByRole('button', { name: 'Retour à la mosaïque' })).toHaveCount(0);
+    await expect(viewer.getByLabel('Caméra de ' + presenter, { exact: true })).toBeVisible();
+    await Promise.all([start.click(), viewer.getByRole('button', { name: 'Partager mon écran', exact: true }).click()]);
+    await expect.poll(() => videos(viewer)).toEqual(['Écran de ' + presenter]);
+    await expect.poll(() => videos(sender)).toEqual(['Écran de ' + guest]);
+    await expect(viewer.getByLabel('Écran de ' + presenter, { exact: true })).toBeVisible();
+    await expect(sender.getByLabel('Écran de ' + guest, { exact: true })).toBeVisible();
+    await sender.getByRole('button', { name: "Arrêter le partage d'écran", exact: true }).click();
+    await expect.poll(() => videos(viewer)).toEqual(['Caméra de ' + presenter]);
+    await viewer.getByRole('button', { name: "Arrêter le partage d'écran", exact: true }).click();
+    await expect.poll(() => videos(sender)).toEqual(['Votre caméra']);
+    await sender.evaluate(() => { (window as unknown as { cancel: boolean }).cancel = true; });
+    await start.click();
+    await expect(sender.getByText(/Partage d’écran annulé ou refusé/)).toBeVisible();
+    await expect(start).toBeEnabled();
+    await expect.poll(() => videos(viewer)).toEqual(['Caméra de ' + presenter]);
+    await sender.getByRole('button', { name: "Terminer l'appel", exact: true }).click();
+  } finally { await a.close(); await b.close(); }
+});
+}

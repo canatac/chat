@@ -112,6 +112,7 @@ test('deux voix dans un seul fichier (440 Hz + 880 Hz), REC lancé par A arrêt�
     };
   });
   await pageA.getByRole('button', { name: 'Partager mon écran', exact: true }).click();
+  await pageA.getByRole('button', { name: 'Afficher mon aperçu' }).click();
   await pageA.getByRole('button', { name: 'Agrandir Votre écran partagé', exact: true }).click();
   await pageA.getByRole('button', { name: 'Zoomer Votre écran partagé', exact: true }).click();
   await expect(pageA.getByText('125 %', { exact: true })).toBeVisible();
