@@ -1,3 +1,5 @@
+**Déploiement depuis GitHub** — [Mettre à jour la VM après fusion dans master](docs/chatroom-cr-par-date.md#déployer-depuis-github).
+
 **Compte rendu dans le chat** — [Retrouver une réunion par date ou par numéro avec @assistant](docs/chatroom-cr-par-date.md).
 
 **Partages, transcription et comptes rendus** — [Installation, reprise des enregistrements et régénération des anciens comptes rendus](docs/chatroom-correctifs-appels.md).

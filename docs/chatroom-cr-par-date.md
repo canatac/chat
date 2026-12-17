@@ -25,37 +25,15 @@ Les numéros du tableau sont des exemples. Utilisez ceux que le chat vous propos
 - Le texte est soumis aux contrôles LinGuard et au traitement existant des réunions longues. La génération du compte rendu utilise le modèle configuré. Elle ne reconstitue pas les passages absents de la transcription.
 - Pour un appel planifié, les droits de la réunion sont vérifiés avant la sélection, la restitution du texte et le téléchargement. Le message référence le rapport, ce qui évite de recopier le texte dans l’historique transmis au modèle. Supprimer le rapport retire aussi son contenu des prochains chargements de la conversation.
 
-## Installation sur la VM
+## Lire un compte rendu existant
 
-La mise à jour CHAT-CR-002 part de `canatac/chat` sur `master` après la fusion de la PR 46 (`b4240c1`). Elle contient les sources et un bundle Git. Placez `chatroom-cr-par-date.zip` directement dans votre dossier personnel, à côté du dépôt `~/chat`. Vérifiez votre sauvegarde du volume de données et de `.env`. Utilisez le compte habituel pour Git et Docker Compose.
+Le chat et le lecteur **Lire le compte rendu** affichent les titres, le gras, les listes et les tableaux, même si le modèle a placé le rapport complet dans un bloc de code Markdown. Les extraits de code internes et le fichier téléchargeable restent intacts. Après la mise à jour, rechargez la page pour relire les anciens rapports. Aucune nouvelle demande à l’assistant ni retranscription ne sont nécessaires.
 
-### Importer les commits et publier la branche
+## Déployer depuis GitHub
 
-```bash
-(
-  set -eu
-  cd "$HOME/chat"
-  git status --short
-  test -z "$(git status --porcelain)"
-  git switch master
-  git pull --ff-only origin master
-  nom=chatroom-cr-par-date
-  dossier=$(mktemp -d "$HOME/maj-cr.XXXXXXXX")
-  unzip -q "$HOME/$nom.zip" -d "$dossier"
-  bash "$dossier/$nom/deploy/install-chatroom-updates.sh" .
-  git log -1 --oneline
-  branche=$(git branch --show-current)
-  case "$branche" in
-    update/assistant-cr-date-*) git push -u origin "$branche" ;;
-    master) echo "Mise à jour déjà intégrée" ;;
-    *) echo "Vérifier la branche avant publication" >&2; exit 1 ;;
-  esac
-)
-```
+Les correctifs sont préparés sur une branche dédiée de [canatac/chat](https://github.com/canatac/chat). Vérifiez la [pull request](https://github.com/canatac/chat/pulls) et les tests avant de fusionner la branche dans `master`. Sur la VM, utilisez le dépôt `~/chat` et le compte Git et Docker Compose habituels. Conservez une sauvegarde récente du volume de données et de `.env`.
 
-Le script s’arrête si le dépôt contient des changements locaux ou si une opération Git est en cours. Conservez votre travail avant de reprendre. Les éventuels conflits de fusion sont testés dans une copie temporaire. Si une branche est publiée, ouvrez sa pull request sur [GitHub](https://github.com/canatac/chat/pulls), vérifiez les changements et fusionnez-la vers `master`.
-
-### Déployer après fusion
+### Après fusion
 
 Attendez la fin des appels, des envois et des traitements STT ou IA. Le service `chat` redémarre.
 
@@ -64,16 +42,17 @@ Attendez la fin des appels, des envois et des traitements STT ou IA. Le service 
   set -eu
   cd "$HOME/chat"
   test -z "$(git status --porcelain)"
+  git rev-parse --short HEAD
   git switch master
   git pull --ff-only origin master
-  test -f server/src/recordings/call-target.ts
+  test -f web/src/reportMarkdown.ts
   docker compose up -d --no-deps --build chat
   docker compose ps chat
   docker compose logs --tail=80 chat
 )
 ```
 
-Rechargez la chatroom et essayez `@assistant CR du 16/12/2026` dans le salon concerné. Vérifiez la dernière ligne après un rechargement. L’index SQLite sur la date de début des appels est créé automatiquement. Les volumes, la configuration, les anciens fichiers et les services Tika et STT sont conservés. Le déploiement ne déclenche aucune retranscription.
+Vérifiez un rapport existant dans la conversation et dans le lecteur. Pour un nouvel essai, indiquez une date à laquelle le salon dispose d’une transcription. Le déploiement conserve les volumes et la configuration en place.
 
 ## Vérification en développement
 
@@ -86,18 +65,18 @@ npm test
 npx playwright test tests/e2e/meeting-report.spec.ts -c playwright.calls.config.ts --project=firefox --project=chromium
 ```
 
-Le test de la demande datée utilise deux comptes, des données fictives et un fournisseur simulé. Il vérifie la sélection de la nouvelle transcription en présence d’un appel plus récent, la date transmise au modèle, la fin d’un rapport de plus de 4 000 caractères, les droits après rechargement et l’absence de requête audio.
+Le test de la demande datée utilise deux comptes, des données fictives et un fournisseur simulé. Il vérifie la sélection de la nouvelle transcription en présence d’un appel plus récent, la date transmise au modèle, le rendu Markdown dans le fil et le lecteur, la dernière ligne d’un rapport de plus de 4 000 caractères, les droits après rechargement et l’absence de requête audio.
 
 ## Retour arrière
 
-Si la version précédemment déployée était `b4240c1`, vous pouvez revenir temporairement à cette révision. Sinon, remplacez-la par celle relevée dans votre historique Git. L’index est compatible avec la version antérieure.
+Si la version précédemment déployée était `fe16ff4`, vous pouvez revenir temporairement à cette révision. Sinon, remplacez-la par la révision affichée avant le changement de branche.
 
 ```bash
 (
   set -eu
   cd "$HOME/chat"
   test -z "$(git status --porcelain)"
-  git switch --detach b4240c1
+  git switch --detach fe16ff4
   docker compose up -d --no-deps --build chat
   docker compose ps chat
 )

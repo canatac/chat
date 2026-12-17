@@ -234,7 +234,7 @@ export default function MessageRow({ message, sender, own, groupStart, highlight
           }}
         >
           {!attachmentOnly && (isBot
-            ? <MarkdownContent content={message.content} />
+            ? <MarkdownContent content={message.content} report={files.some((f) => f.artifact === 'report' || f.artifact === 'summary')} />
             : <MessageText content={message.content} mentions={message.mentions ?? []} />)}
           {message.apps?.map((app) => <MiniAppCard key={app.id} app={app} onOpen={onOpenMiniApp} />)}
           {message.calendarSuggested && onCalendar && <Button size="small" startIcon={<EventAvailableOutlinedIcon />}
