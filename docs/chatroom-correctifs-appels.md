@@ -62,7 +62,7 @@ Pour une recette sur une VM de test, vous pouvez également lancer les quatre li
 
 1. Dans **Agenda**, ouvrez la réunion, puis **Documents de l’appel**. Sous la transcription correspondante, choisissez **Régénérer le compte rendu**. La nouvelle version s’ouvre et le fichier précédent reste disponible.
 2. Pour une prise sans événement d’agenda, cliquez sur **Générer le compte rendu** sous l’audio dans le salon. Une transcription déjà liée est réutilisée. Si des morceaux ont échoué et sont encore conservés, **Transcrire** reprend les morceaux manquants.
-3. Vous pouvez aussi envoyer `@assistant fais le compte rendu de la dernière réunion` ou `@assistant transcris le dernier appel`. Pour cibler un autre appel, joignez sa transcription ou ouvrez sa fiche. En présence de plusieurs prises, sélectionnez celle qui vous intéresse. Une demande sans cible ne remonte pas silencieusement à une réunion plus ancienne.
+3. Vous pouvez aussi envoyer `@assistant fais le compte rendu de la dernière réunion` ou `@assistant transcris le dernier appel`. Pour cibler un autre appel, indiquez [le jour, l’heure ou le numéro dans le chat](chatroom-cr-par-date.md). En présence de plusieurs prises, sélectionnez celle qui vous intéresse. Une demande sans cible ne remonte pas silencieusement à une réunion plus ancienne.
 4. Si l’audio téléchargé ne contient pas la voix d’une personne, une nouvelle transcription ne peut pas la restituer. Vérifiez le son de l’appel et le relais TURN avant une nouvelle prise.
 
 Les anciens fichiers ne sont pas retraités automatiquement. La régénération peut entraîner de nouveaux frais de modèle.
