@@ -864,6 +864,13 @@ export class DB {
   }
 
   deleteFile(id: number): void {
+    const file = this.getFileById(id);
+    if (file?.meeting_artifact === 'transcript') {
+      const recordingId = file.source_file_id ?? (file.call_id
+        ? this.callFiles(file.call_id).find((row) => row.meeting_artifact === 'recording' && this.transcriptFor(row)?.id === file.id)?.id
+        : undefined);
+      if (recordingId) this.recordingSegments.forgetText(recordingId);
+    }
     this.db.prepare('DELETE FROM doc_chunks WHERE file_id = ?').run(id);
     this.recordingSegments.removeFile(id);
     this.db.prepare('UPDATE recordings SET file_id = NULL WHERE file_id = ?').run(id);

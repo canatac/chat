@@ -463,7 +463,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     if (!sttConfigured(config)) return;
     let transcript: FileRow;
     try {
-      transcript = await processor.transcribe(file, file.user_id);
+      transcript = await processor.transcribe(file, file.user_id, 'automatic');
     } catch (error) {
       postBotMessage('Transcription de « ' + file.name + ' » interrompue. ' + processingError(error).message);
       return;
@@ -1314,11 +1314,13 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   });
 
   const processor = new RecordingProcessor({
-    db, config, uploadsDir, segments: recordingSegments, progress: postBotMessage,
-    saved: (userId, source, result) => {
+    db, config, uploadsDir, segments: recordingSegments,
+    saved: (userId, source, result, status) => {
+      const proof = !status ? '' : ' · ' + (status.source === 'audio' ? 'Lecture de l’audio' : 'Assemblage des parties')
+        + ' · ' + status.completed + ' partie(s)' + (status.durationSeconds ? ' · ' + Math.round(status.durationSeconds) + ' s' : '');
       logDocEvent(userId, { fileId: result.id, folderId: result.folder_id,
         action: result.meeting_artifact === 'transcript' ? 'file_transcribed' : 'file_derived',
-        detail: '« ' + result.name + ' » produit depuis « ' + source.name + ' »' });
+        detail: '« ' + result.name + ' » produit depuis « ' + source.name + ' »' + proof });
       docsChanged();
     },
   });
@@ -1520,6 +1522,23 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     }
   });
 
+  const transcribeOptions = z.object({ force: z.boolean().optional(), background: z.boolean().optional() });
+  app.get('/api/files/:id/transcribe/:job', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const source = db.getFileById(Number(req.params.id));
+    if (!source) { res.status(404).json({ error: 'Enregistrement introuvable.' }); return; }
+    if (!mayProcess(source, req.user?.id ?? -1)) {
+      res.status(403).json({ error: 'Cette réunion est réservée aux participants invités.' }); return;
+    }
+    const job = processor.status(source.id, String(req.params.job));
+    if (!job) { res.status(404).json({ error: 'Suivi expiré. Vérifiez les fichiers du salon avant de relancer.' }); return; }
+    if (job.state === 'failed') { res.status(job.statusCode ?? 502).json({ error: job.error }); return; }
+    if (job.state === 'running') { res.status(202).json({ job }); return; }
+    const row = db.getFileById(job.transcriptId!);
+    if (!row) { res.status(404).json({ error: 'La transcription a été supprimée.' }); return; }
+    res.json({ job, file: { ...toPublicFile(row), messageId: row.message_id, user: toPublicUser(db.getUserById(row.user_id)!) } });
+  });
+
   app.post('/api/files/:id/transcribe', async (req, res) => {
     const file = db.getFileById(Number(req.params.id));
     if (!file) { res.status(404).json({ error: 'Fichier introuvable' }); return; }
@@ -1531,8 +1550,16 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       res.status(403).json({ error: 'Cette réunion est réservée aux participants invités.' }); return;
     }
     try {
-      const row = await processor.transcribe(file, userId);
-      res.status(201).json({ file: { ...toPublicFile(row), messageId: row.message_id, user: toPublicUser(db.getUserById(row.user_id)!) } });
+      const body = transcribeOptions.safeParse(req.body ?? {});
+      if (!body.success) throw new HttpError(400, 'Options de transcription invalides.');
+      const task = processor.start(file, userId, body.data.force ? 'fresh' : 'normal');
+      if (body.data.background && task.info.state === 'running') {
+        trackTask(task.result);
+        res.status(202).json({ job: task.info });
+        return;
+      }
+      const row = await task.result;
+      res.status(201).json({ job: task.info, file: { ...toPublicFile(row), messageId: row.message_id, user: toPublicUser(db.getUserById(row.user_id)!) } });
     } catch (err) {
       const error = processingError(err);
       res.status(error.statusCode).json({ error: error.message });
