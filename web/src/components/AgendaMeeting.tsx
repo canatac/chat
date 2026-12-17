@@ -157,7 +157,7 @@ export default function AgendaMeeting({ meeting, ownId, users, canInviteContacts
                   {artifactLabel[file.kind]}
                 </Link>
                 <Typography variant="caption" component="div" sx={{ color: chatColors.muted, overflowWrap: 'anywhere' }}>{file.name}</Typography>
-                {(file.kind === 'transcript' || (file.kind === 'recording' && !hasOutput(file, 'transcript'))) &&
+                {(file.kind === 'transcript' || file.kind === 'recording') &&
                   <MeetingFileActions file={file} hasReport={hasOutput(file, 'report')} onRead={onRead} onChanged={() => onChanged()} />}
               </Box>
             </Box>

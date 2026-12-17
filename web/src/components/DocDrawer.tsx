@@ -67,6 +67,8 @@ import type { ChatSocket } from '../ws';
 import DocumentExplorerList, { explorerColors, type DocumentItem, type DocumentView } from './DocumentExplorerList';
 import DocumentPlaces, { type DocumentPlace } from './DocumentPlaces';
 import MoveConflictDialog from './MoveConflictDialog';
+import { confirmRetranscription, isAudioFile } from '../transcription';
+import MeetingDocumentDialog from './MeetingDocumentDialog';
 import DocumentAnalysis from './DocumentAnalysis';
 
 interface Props {
@@ -154,6 +156,8 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [transcribing, setTranscribing] = useState(false);
+  const [reading, setReading] = useState<{ file: FileItem; notice?: string }>();
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [groupSource, setGroupSource] = useState<FileItem | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -486,8 +490,23 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
 
   const derive = (file: FileItem, kind: 'resume' | 'cr') =>
     runFileAction(() => api.derive(file.id, kind), 'Erreur de génération.');
-  const transcribe = (file: FileItem) =>
-    runFileAction(() => api.transcribe(file.id), 'Erreur de transcription.');
+  const transcribe = async (file: FileItem, force = false) => {
+    setMenu(null);
+    if (transcribing || (force && !confirmRetranscription())) return;
+    setTranscribing(true);
+    setActionError(null);
+    setActionNotice('Vérification de la transcription…');
+    contentRef.current?.scrollTo({ top: 0 });
+    try {
+      const result = await api.transcribe(file.id, force, setActionNotice);
+      setActionNotice(result.notice + ' — ' + result.file.name);
+      setReading(result);
+      reload();
+    } catch (error) {
+      setActionNotice(null);
+      setActionError(errorMessage(error, 'Erreur de transcription.'));
+    } finally { setTranscribing(false); }
+  };
 
   const runDialogAction = async (action: () => Promise<unknown>, close: () => void, fallback: string) => {
     if (dialogBusy) return;
@@ -952,7 +971,7 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
 
           <Box ref={contentRef} data-document-scroll {...(!showPaths ? documentDropAttributes({ kind: 'folder', id: currentId }) : {})} sx={{ px: horizontalPadding, pt: { xs: 1.55, sm: 2 }, pb: 3, flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', ...documentDropStyle }} aria-busy={loading || loadingMore}>
             {actionError && <Alert severity="error" onClose={() => setActionError(null)} sx={{ mb: 2 }}>{actionError}</Alert>}
-            {actionNotice && <Alert severity="success" role="status" onClose={() => setActionNotice(null)} closeText="Fermer" sx={{ mb: 1.5 }}>{actionNotice}</Alert>}
+            {actionNotice && <Alert severity={transcribing ? 'info' : 'success'} role="status" onClose={() => setActionNotice(null)} closeText="Fermer" sx={{ mb: 1.5 }}>{actionNotice}</Alert>}
             {groupSource && (
               <Alert severity="info" onClose={() => setGroupSource(null)} closeText="Annuler le regroupement" sx={{ mb: 1.5, overflowWrap: 'anywhere' }}>
                 Choisissez le fichier à regrouper avec « {groupSource.name} ».
@@ -1018,17 +1037,22 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
             <MenuItem onClick={() => void download(menuTarget.item)}>
               <ListItemIcon><DownloadIcon fontSize="small" /></ListItemIcon>Télécharger
             </MenuItem>
-            {menuTarget.item.mime.startsWith('audio/') && (
-              <MenuItem
-                onClick={() => {
-                  void transcribe(menuTarget.item);
-                  setMenu(null);
-                }}
-              >
+            {menuTarget.item.artifact === 'transcript' && (
+              <MenuItem onClick={() => { setMenu(null); setReading({ file: menuTarget.item }); }}>
+                <ListItemIcon><DescriptionIcon fontSize="small" /></ListItemIcon>Lire la transcription
+              </MenuItem>
+            )}
+            {isAudioFile(menuTarget.item) && (
+              <MenuItem disabled={transcribing} onClick={() => void transcribe(menuTarget.item)}>
                 <ListItemIcon><RecordVoiceOverIcon fontSize="small" /></ListItemIcon>Transcrire (STT)
               </MenuItem>
             )}
-            {(menuTarget.item.artifact === 'transcript' || menuTarget.item.mime.startsWith('audio/') ||
+            {isAudioFile(menuTarget.item) && (
+              <MenuItem disabled={transcribing} onClick={() => void transcribe(menuTarget.item, true)}>
+                <ListItemIcon><RefreshIcon fontSize="small" /></ListItemIcon>Retranscrire depuis l’audio
+              </MenuItem>
+            )}
+            {(menuTarget.item.artifact === 'transcript' || isAudioFile(menuTarget.item) ||
               (!menuTarget.item.artifact && /transcription.*\.txt$/i.test(menuTarget.item.name))) && (
               <>
                 <MenuItem
@@ -1252,6 +1276,8 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
           <Button onClick={() => setDetail(null)}>Fermer</Button>
         </DialogActions>
       </Dialog>
+      {open && reading && <MeetingDocumentDialog file={{ ...reading.file, kind: 'transcript' }}
+        notice={reading.notice} onClose={() => setReading(undefined)} />}
     </Drawer>
   );
 }

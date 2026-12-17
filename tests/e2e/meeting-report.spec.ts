@@ -18,7 +18,7 @@ test('le chat permet de reprendre la transcription et de lire le compte rendu ju
   const msg = db.insertMessage(user.id, 'Enregistrement du point de suivi');
   fs.mkdirSync(path.join(root, 'uploads'), { recursive: true });
   fs.writeFileSync(path.join(root, 'uploads', 'audio.webm'), 'audio test');
-  db.insertFile(user.id, msg.id, 'audio.webm', 'audio/webm', 10, 'audio.webm', call.id, null, 'recording');
+  db.insertFile(user.id, msg.id, 'audio.webm', 'video/webm', 10, 'audio.webm', call.id, null, 'recording');
   db.endCall(call.id);
   db.close();
   let stt = 0, llm = 0;
@@ -29,7 +29,8 @@ test('le chat permet de reprendre la transcription et de lire le compte rendu ju
     if (req.url?.includes('transcriptions')) {
       stt++;
       if (stt === 1) { res.statusCode = 503; res.end('indisponible'); return; }
-      res.end(JSON.stringify({ text: 'Anne présente les résultats de la semaine. La date de lancement est confirmée. Dernière décision de la réunion.' }));
+      res.end(JSON.stringify({ text: 'Anne présente les résultats de la semaine. La date de lancement est confirmée. Dernière décision de la réunion.'
+        + (stt > 2 ? ' Le pipeline est prêt.' : ''), duration: 123 }));
     } else {
       llm++;
       const more = JSON.parse(body).messages.length === 1;
@@ -65,6 +66,21 @@ test('le chat permet de reprendre la transcription et de lire le compte rendu ju
     expect(stt).toBe(2);
     expect(llm).toBe(2);
     await reader.getByRole('button', { name: 'Fermer' }).click();
+    await transcribe.click();
+    await expect(transcript.getByText(/Transcription existante ouverte/)).toBeVisible();
+    await transcript.getByRole('button', { name: 'Fermer' }).click();
+    expect(stt).toBe(2);
+    await page.getByRole('button', { name: 'Espace documentaire', exact: true }).click();
+    await page.getByRole('button', { name: 'Actions du fichier audio.webm', exact: true }).click();
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('menuitem', { name: 'Retranscrire depuis l’audio' }).click();
+    await expect(transcript.getByText(/Nouvelle transcription.*2 min 03 s/)).toBeVisible();
+    await transcript.getByRole('textbox', { name: 'Rechercher dans la transcription' }).fill('PIPELINE');
+    await expect(transcript.locator('mark')).toHaveText('pipeline');
+    await transcript.getByRole('button', { name: 'Fin du texte' }).click();
+    await transcript.getByRole('button', { name: 'Fermer' }).click();
+    expect(stt).toBe(3);
+    await expect(page.getByText('Format non pris en charge')).toHaveCount(0);
   } finally {
     await ctx.close(); provider.close(); fs.rmSync(root, { recursive: true, force: true });
   }
