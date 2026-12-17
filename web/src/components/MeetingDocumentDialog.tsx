@@ -56,7 +56,7 @@ export default function MeetingDocumentDialog({ file, notice, onClose }: { file:
         {error && <Alert severity="error">Impossible d’ouvrir le document. Il a peut-être été supprimé.</Alert>}
         {!error && !document && <LinearProgress aria-label="Chargement du document" />}
         {document && (file.kind === 'report' || file.kind === 'summary' || file.mime === 'text/markdown' ? (
-          <MarkdownContent content={document.text || 'Ce document est vide.'} />
+          <MarkdownContent content={document.text || 'Ce document est vide.'} report={file.kind === 'report' || file.kind === 'summary'} />
         ) : (
           <Box sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.65 }}>
             {start === undefined ? document.text || 'Ce document est vide.' : <>

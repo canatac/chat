@@ -3,6 +3,7 @@ import { memo, type ComponentPropsWithoutRef } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { chatColors } from '../theme';
+import { reportMarkdown } from '../reportMarkdown';
 
 function MarkdownLink({ href, children, ...props }: ComponentPropsWithoutRef<'a'>) {
   if (href?.startsWith('#')) return <Link {...props} href={href}>{children}</Link>;
@@ -30,7 +31,7 @@ const components: Components = {
 
 const remarkPlugins = [remarkGfm];
 
-export default memo(function MarkdownContent({ content }: { content: string }) {
+export default memo(function MarkdownContent({ content, report = false }: { content: string; report?: boolean }) {
   return (
     <Box sx={{
       minWidth: 0, maxWidth: '100%', fontSize: '0.91rem', lineHeight: 1.57, overflowWrap: 'anywhere',
@@ -58,7 +59,9 @@ export default memo(function MarkdownContent({ content }: { content: string }) {
       '& > :first-child': { mt: 0 },
       '& > :last-child': { mb: 0 },
     }}>
-      <Markdown remarkPlugins={remarkPlugins} components={components} skipHtml>{content}</Markdown>
+      <Markdown remarkPlugins={remarkPlugins} components={components} skipHtml>
+        {report ? reportMarkdown(content) : content}
+      </Markdown>
     </Box>
   );
 });
