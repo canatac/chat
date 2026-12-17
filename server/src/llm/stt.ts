@@ -33,8 +33,12 @@ export function sttConfigured(cfg: Config): boolean {
   return Boolean(stt.baseUrl || stt.apiKey);
 }
 
+// Aucune liste de lecture ou URL distante pour les médias fournis par un utilisateur.
+export const localMediaArgs = ['-protocol_whitelist', 'file', '-format_whitelist',
+  'matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,ogg,wav,flac,aac,aiff,asf,amr,mpeg,mpegts'];
+
 export function isAudioMime(mime: string, name: string): boolean {
-  return mime.startsWith('audio/') || /\.(webm|mp3|wav|m4a|ogg|oga|mp4|flac)$/i.test(name);
+  return /^(?:audio\/|video\/webm(?:;|$))/i.test(mime) || /\.(webm|mp3|wav|m4a|ogg|oga|mp4|flac)$/i.test(name);
 }
 
 export function resolveSttBaseUrl(stt: SttConfig): string {

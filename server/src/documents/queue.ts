@@ -1,7 +1,6 @@
 import path from 'node:path';
 import type { DB } from '../db.js';
 import { chunkText } from '../llm/rag.js';
-import { isAudioMime } from '../llm/stt.js';
 import { extractDocument } from './extract.js';
 import { DOCUMENT_LIMITS as limits, DocumentError } from './limits.js';
 import type { FileResources } from './resources.js';
@@ -30,6 +29,7 @@ export class DocumentQueue {
   enqueue(db: DB, id: number): void {
     const file = db.getFileById(id);
     if (!file) throw new DocumentError(404, 'Fichier introuvable.');
+    if (file.document_status === 'media') throw new DocumentError(415, 'Utilisez « Transcrire » sur le média pour en obtenir le texte.');
     if (file.document_status === 'processing') throw new DocumentError(409, 'Analyse déjà en cours.');
     const pending = this.rooms.reduce((n, room) => n + room.db.pendingDocuments(), 0);
     if (pending > limits.pending || (file.document_status !== 'pending' && pending >= limits.pending)) {
@@ -57,7 +57,7 @@ export class DocumentQueue {
       room.db.setDocumentStatus(file.id, 'processing');
       room.changed(file.id);
       try {
-        if (isAudioMime(file.mime, file.name) || file.mime.startsWith('video/')) throw new DocumentError(415, 'Média : seule sa transcription texte peut être analysée.');
+        if (file.mime.startsWith('video/')) throw new DocumentError(415, 'Média : seule sa transcription texte peut être analysée.');
         const text = await extractDocument(path.join(room.uploadsDir, file.path), file.mime, file.name, this.tikaUrl, this.abort.signal);
         if (this.closed || !room.db.getFileById(file.id)) continue;
         // Réserver aussi la croissance SQLite (texte, chunks, index et journal).
@@ -97,6 +97,7 @@ export class DocumentQueue {
     while (!this.closed && Date.now() < deadline) {
       const file = db.getFileById(id);
       if (!file) throw new DocumentError(404, 'Fichier introuvable.');
+      if (file.document_status === 'media') throw new DocumentError(422, 'Transcrivez le média puis joignez sa transcription à votre demande.');
       if (file.document_status === 'ready') return;
       if (file.document_status === 'blocked') {
         const issue = restoreDocumentIssue(file.document_issue, file.document_error);

@@ -753,7 +753,8 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     res.json({ unread: db.unreadMentions(userId) });
   });
 
-  const upload = config.fileResources!.upload(uploadsDir, config.MAX_UPLOAD_MB);
+  const audioMaxMb = Math.min(config.MAX_AUDIO_UPLOAD_MB, config.RECORDING_MAX_MB);
+  const upload = config.fileResources!.upload(uploadsDir, config.MAX_UPLOAD_MB, { audioMaxMb, timeoutMs: 300_000 });
 
   function discardUploadedFile(file?: Express.Multer.File): void {
     if (!file) return;
@@ -769,13 +770,13 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   }
 
   async function indexUploadedDocument(file: FileRow): Promise<void> {
-    config.documents!.enqueue(db, file.id);
-    if (isAudioMime(file.mime, file.name)) trackTask(processAudio(file));
+    if (file.document_status === 'media') trackTask(processAudio(file));
+    else config.documents!.enqueue(db, file.id);
   }
 
   app.get('/api/documents/resources', (_req, res) => {
     res.json({
-      limits: { uploadBytes: config.MAX_UPLOAD_MB * MiB, recordingBytes: config.RECORDING_MAX_MB * MiB,
+      limits: { uploadBytes: config.MAX_UPLOAD_MB * MiB, audioUploadBytes: audioMaxMb * MiB, recordingBytes: config.RECORDING_MAX_MB * MiB,
         linkBytes: config.MAX_LINK_FETCH_MB * MiB, storageBytes: config.fileResources!.maxBytes,
         documentBytes: DOCUMENT_LIMITS.fileBytes, pdfPages: DOCUMENT_LIMITS.pdfPages,
         textChars: DOCUMENT_LIMITS.textChars, imagePixels: DOCUMENT_LIMITS.imagePixels },
@@ -1483,7 +1484,6 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       'recording',
     );
     if (recordingId) db.setRecordingFile(recordingId, fileRow.id);
-    config.documents!.enqueue(db, fileRow.id);
     logDocEvent(req.user?.id ?? -1, { fileId: fileRow.id, folderId: fileRow.folder_id ?? null, action: 'file_created', detail: `enregistrement d'appel « ${displayName} » déposé` });
     docsChanged();
     const message = serializeRoomMessage(db, messageRow);

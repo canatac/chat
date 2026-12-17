@@ -6,6 +6,7 @@ import { MessageReceipts } from './message-receipts.js';
 import { SecurityStore } from './security/security-store.js';
 import type { Mention, MentionKind } from './mentions.js';
 import type { DocumentIssue } from './documents/issues.js';
+import { isAudioMime } from './llm/stt.js';
 import { RecordingStore } from './recordings/store.js';
 import { MiniAppStore } from './miniapps/store.js';
 import { IntegrationError } from './integrations/store.js';
@@ -62,7 +63,7 @@ export interface FileRow {
   updated_at: number | null;
   meeting_artifact: MeetingArtifactKind | null;
   source_file_id: number | null;
-  document_status: 'pending' | 'processing' | 'ready' | 'blocked';
+  document_status: 'media' | 'pending' | 'processing' | 'ready' | 'blocked';
   document_error: string | null;
   document_issue: string | null;
 }
@@ -460,8 +461,9 @@ export class DB {
     sourceFileId: number | null = null,
   ): FileRow {
     const info = this.db
-      .prepare('INSERT INTO files (user_id, message_id, name, mime, size, path, call_id, folder_id, created_at, meeting_artifact, source_file_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(userId, messageId, name, mime, size, relPath, callId, folderId, Date.now(), meetingArtifact, sourceFileId);
+      .prepare('INSERT INTO files (user_id, message_id, name, mime, size, path, call_id, folder_id, created_at, meeting_artifact, source_file_id, document_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(userId, messageId, name, mime, size, relPath, callId, folderId, Date.now(), meetingArtifact, sourceFileId,
+        meetingArtifact === 'recording' || isAudioMime(mime, name) ? 'media' : 'pending');
     return this.getFileById(Number(info.lastInsertRowid)) as FileRow;
   }
 
@@ -655,6 +657,13 @@ export class DB {
   }
 
   recoverDocuments(): void {
+    // Réparer aussi les anciens WebM classés comme échecs Tika avant cette mise à jour.
+    const candidates = this.db.prepare("SELECT id, name, mime, meeting_artifact FROM files WHERE document_status IN ('pending', 'processing', 'blocked')");
+    for (const file of candidates.iterate()) {
+      if (file.meeting_artifact === 'recording' || isAudioMime(String(file.mime), String(file.name))) {
+        this.setDocumentStatus(Number(file.id), 'media');
+      }
+    }
     this.db.prepare("UPDATE files SET document_status = 'pending' WHERE document_status = 'processing'").run();
   }
 

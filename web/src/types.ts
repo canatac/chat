@@ -214,7 +214,7 @@ export interface FileItem {
   messageId: number | null;
   folderId: number | null;
   user: { id: number; name: string };
-  analysis?: { status: 'pending' | 'processing' | 'ready' | 'blocked'; error: string | null; issue?: DocumentIssue | null };
+  analysis?: { status: 'media' | 'pending' | 'processing' | 'ready' | 'blocked'; error: string | null; issue?: DocumentIssue | null };
 }
 
 export interface DocumentIssue {

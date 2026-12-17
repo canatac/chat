@@ -780,7 +780,7 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
 
       <Box sx={{ px: horizontalPadding, py: 0.75, bgcolor: explorerColors.background }}>
         <Typography variant="caption" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
-          {resources ? formatFileSize(resources.limits.uploadBytes) : '10 Mio'} par fichier · PDF : 20 pages · une analyse à la fois
+          {resources ? formatFileSize(resources.limits.uploadBytes) : '10 Mio'} par document · {resources?.limits.audioUploadBytes ? formatFileSize(resources.limits.audioUploadBytes) : '128 Mio'} par média audio · 20 pages par PDF
           {resources && ` · ${formatFileSize(resources.usedBytes)} / ${formatFileSize(resources.limits.storageBytes)} utilisés, tous salons`}
         </Typography>
       </Box>
@@ -1245,10 +1245,10 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
           )}
         </DialogContent>
         <DialogActions>
-          <Button disabled={!detail || ['pending', 'processing'].includes(detail.file.analysis?.status ?? '')} onClick={() => {
+          {detail?.file.analysis?.status !== 'media' && <Button disabled={!detail || ['pending', 'processing'].includes(detail.file.analysis?.status ?? '')} onClick={() => {
             if (!detail) return;
             void api.analyzeFile(detail.file.id).then(() => api.fileDetail(detail.file.id)).then((loaded) => { setDetail(loaded); reload(); }).catch((error) => setActionError(errorMessage(error, 'Analyse impossible.')));
-          }}>Réessayer l’analyse</Button>
+          }}>Réessayer l’analyse</Button>}
           <Button onClick={() => setDetail(null)}>Fermer</Button>
         </DialogActions>
       </Dialog>
