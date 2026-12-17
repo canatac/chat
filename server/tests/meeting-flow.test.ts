@@ -14,10 +14,10 @@ import { cleanAnalyzer } from './mock-linguard.js';
 
 test('demandes de compte rendu ciblées et mentions ordinaires', () => {
   for (const prompt of ['Peux-tu me faire un compte-rendu de la dernière réunion ?', 'CR du dernier appel', 'Régénère le compte rendu', 'Fais-moi le CR de notre réunion']) {
-    assert.equal(callRequest(prompt, false), 'cr', prompt);
+    assert.deepEqual(callRequest(prompt, false), { kind: 'cr', target: '' }, prompt);
   }
-  assert.equal(callRequest('transcris cet enregistrement', true), 'transcript');
-  assert.equal(callRequest('compte rendu de la réunion du 4 mai', false), 'choose');
+  assert.equal(callRequest('transcris cet enregistrement', true)?.kind, 'transcript');
+  assert.equal(callRequest('compte rendu de la réunion du 4 mai', false)?.target, '4 mai');
   assert.equal(callRequest('Est-ce que le compte rendu est disponible ?', false), null);
   assert.equal(callRequest('Je rédigerai le compte rendu lundi.', false), null);
   assert.equal(callRequest('Fais un compte rendu de ce livre', false), null);
@@ -109,7 +109,8 @@ test('STT par prise, échecs multiples, reprise ciblée et CR depuis l’audio e
   const expected = '# Compte rendu\nLivraison vendredi.\n\n## Fin';
   assert.equal(await download(report.file.id), expected);
   await post('/messages', { content: '@assistant fais-moi le compte rendu de la dernière réunion' });
-  const last = await waitMessage(/^Compte rendu de « /);
+  const last = await waitMessage(/^# Compte rendu/);
+  assert.equal(last.content, expected);
   const [attached] = last.files;
   assert.equal(attached.artifact, 'report');
   assert.equal(await download(attached.id), expected);
