@@ -4,9 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import multer from 'multer';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { isAudioMime, localMediaArgs } from '../llm/stt.js';
+import { inspectAudio } from '../llm/audio-chunks.js';
+import { isAudioMime } from '../llm/stt.js';
 import type { RequestHandler } from 'express';
 import { DocumentError, MiB } from './limits.js';
 
@@ -71,10 +70,9 @@ export class FileResources {
         void pipeline(file.stream, counter, fs.createWriteStream(target, { flags: 'wx' }), { signal }).then(async () => {
           // Un nom .webm ou un type MIME déclaré ne suffisent pas à dépasser le plafond documentaire.
           if (media && size > maxMb * MiB) {
-            const probe = await promisify(execFile)('ffprobe', ['-v', 'error', ...localMediaArgs,
-              '-select_streams', 'a:0', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', target],
-              { timeout: 20_000, maxBuffer: 8_192, signal }).catch(() => null);
-            if (probe?.stdout.trim() !== 'audio') throw new DocumentError(415, 'Aucune piste audio lisible. Vérifiez le média.');
+            await inspectAudio(target, signal).catch(() => {
+              throw new DocumentError(415, 'Aucune piste audio lisible. Vérifiez le média.');
+            });
           }
           if (signal.aborted) throw new DocumentError(408, timeoutMessage);
           cb(null, { path: target, destination: directory, filename, size });
