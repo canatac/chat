@@ -65,6 +65,8 @@ test('parseTranscriptionVerboseJson extrait texte et durée (billing à la minut
   const r3 = parseTranscriptionVerboseJson({ text: 'hey', usage: { seconds: 7 } });
   assert.equal(r3.durationSeconds, 7);
   assert.throws(() => parseTranscriptionVerboseJson({}), /invalide/);
+  assert.throws(() => parseTranscriptionVerboseJson({ text: ' ' }), /invalide/);
+  assert.equal(parseTranscriptionVerboseJson({ text: '', segments: [], duration: 60 }).text, '');
 });
 
 test('isAudioMime reconnaît les mime audio et extensions usuelles', () => {
@@ -240,4 +242,22 @@ test('transcribeFile : gros fichier avec ffmpeg -> compression 16k mono puis 6 s
       }
     },
   );
+});
+
+test('STT tolère le texte malgré verbose_json, réessaie un format refusé et rejette une page HTML', async () => {
+  await withMockStt((req, res, c) => {
+    req.resume();
+    if (c.n === 1) { res.writeHead(422); res.end('verbose_json unsupported'); }
+    else if (c.n === 2) { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('  Décision de fin.  '); }
+    else { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<html>Erreur</html>'); }
+  }, async (url) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stt-formats-'));
+    try {
+      const file = path.join(dir, 'test.m4a');
+      fs.writeFileSync(file, 'fixture');
+      const run = () => transcribeFile(sttCfg(url), file, 'test.m4a', 'audio/mp4');
+      assert.deepEqual(await run(), { text: 'Décision de fin.', durationSeconds: null });
+      await assert.rejects(run, /invalide/);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
 });

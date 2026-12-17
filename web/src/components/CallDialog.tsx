@@ -34,7 +34,7 @@ import {
 import { useCallback, useEffect, useRef, useState, useMemo, type ReactNode } from 'react';
 import { api } from '../api';
 import type { CallInfo, Meeting, MeetingArtifact, User } from '../types';
-import { CallSession, loadIceServers } from '../webrtc';
+import { CallSession, loadIceServers, type VideoSource } from '../webrtc';
 import type { ChatSocket } from '../ws';
 import CallVideo from './CallVideo';
 import { RecordingUpload, type RecordingProgress } from '../recordingUpload';
@@ -63,6 +63,7 @@ interface PeerAudio {
 }
 
 interface PeerVideo {
+  source?: VideoSource;
   peerId: number;
   track: MediaStreamTrack;
   key: string;
@@ -75,8 +76,11 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
   const [title, setTitle] = useState('');
   const [joined, setJoined] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [sharing, setSharing] = useState(false);
-  const [camera, setCamera] = useState(false);
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [videoStream, setVideoStream] = useState<MediaStream | null>(null);
+  const [capturing, setCapturing] = useState<VideoSource | null>(null);
+  const sharing = !!screenStream;
+  const camera = !!videoStream;
   const [peerAudios, setPeerAudios] = useState<PeerAudio[]>([]);
   const [peerVideos, setPeerVideos] = useState<PeerVideo[]>([]);
   const [peerStates, setPeerStates] = useState<Record<number, string>>({});
@@ -91,13 +95,16 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
   const [managingParticipants, setManagingParticipants] = useState(false);
   const [chatOpen, setChatOpen] = useState(() => window.innerWidth >= 900);
   const [expanded, setExpanded] = useState(false);
+  // null suit le premier écran reçu. La mosaïque reste un choix explicite.
   const [focusedVideo, setFocusedVideo] = useState<string | null>(null);
+  const [previewShare, setPreviewShare] = useState(false);
   const [recordingProgress, setRecordingProgress] = useState<RecordingProgress>({ saved: 0, queuedBytes: 0, transcribed: 0 });
   const paper = useRef<HTMLDivElement>(null);
   const wasNativeFullscreen = useRef(false);
   const uploadRef = useRef<RecordingUpload | null>(null);
   const startedTakeRef = useRef<string | null>(null);
   const sessionRef = useRef<CallSession | null>(null);
+  const joining = useRef<{ callId: number; signals: { from: number; data: unknown }[] } | null>(null);
   const localRecordingIdRef = useRef<string | null>(null);
   const removalVersion = useRef(0);
 
@@ -124,11 +131,21 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
       const session = new CallSession(socket, user.id, callInfo.id, {
         onAudioTrack: (peerId, _track, stream) =>
           setPeerAudios((prev) => [...prev.filter((p) => p.peerId !== peerId), { peerId, stream }]),
-        onVideoTrack: (peerId, track, stream) =>
-          setPeerVideos((prev) => [
-            ...prev.filter((p) => p.key !== `${peerId}-${track.id}`),
-            { peerId, track, key: `${peerId}-${track.id}`, stream: stream ?? new MediaStream([track]) },
-          ]),
+        onLocalVideo: (source, stream) => {
+          if (sessionRef.current !== session) return;
+          if (source === 'screen') { setScreenStream(stream); setPreviewShare(false); }
+          else setVideoStream(stream);
+        },
+        onVideoTrack: (peerId, track, stream, source) =>
+          setPeerVideos((previous) => {
+            const key = peerId + '-' + track.id;
+            const old = previous.find((item) => item.key === key);
+            if (old?.stream === stream && old.source === source) return previous;
+            const next = { peerId, track, key, stream, source };
+            return old ? previous.map((item) => item === old ? next : item) : [...previous, next];
+          }),
+        onVideoRemoved: (peerId, track) =>
+          setPeerVideos((prev) => prev.filter((p) => p.peerId !== peerId || p.track !== track)),
         onPeerRemoved: (peerId) => {
           setPeerAudios((prev) => prev.filter((p) => p.peerId !== peerId));
           setPeerVideos((prev) => prev.filter((p) => p.peerId !== peerId));
@@ -145,6 +162,11 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
       sessionRef.current = session;
       setJoined(true);
       session.syncPeers(callInfo.participants);
+      if (joining.current?.callId === callInfo.id) {
+        for (const { from, data } of joining.current.signals) {
+          if (session.hasPeer(from)) void session.handleSignal(from, data);
+        }
+      }
     },
     [socket, user.id],
   );
@@ -160,6 +182,8 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
         requireCallSupport();
         stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         await loadIceServers();
+        // Le serveur peut diffuser la présence avant que la réponse HTTP de join n'arrive.
+        joining.current = !isStart && call ? { callId: call.id, signals: [] } : null;
         const result = isStart ? await api.calls.start(meeting?.title ?? title.trim(), meetingId ?? undefined)
           : await api.calls.join(call?.id, meetingId ?? undefined);
         if (version !== removalVersion.current) {
@@ -172,6 +196,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
         stream?.getTracks().forEach((track) => track.stop());
         setError(normalizeMediaError(err).message);
       } finally {
+        joining.current = null;
         setBusy(false);
       }
     },
@@ -184,7 +209,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
       const result = await upload.finish();
       setRecStatus('done'); setError(null);
       setNote(result.transcriptPending
-        ? 'Audio sauvegardé. La transcription cumulée et le compte rendu seront disponibles dans les documents.'
+        ? 'Audio sauvegardé. Retrouvez la transcription dans les documents dès la fin du traitement. Vous pouvez aussi demander un compte rendu depuis l’enregistrement.'
         : 'Audio sauvegardé dans les documents. Configurer le STT pour obtenir la transcription.');
     } catch (error) {
       setRecStatus('error');
@@ -214,15 +239,20 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
     setPeerVideos([]);
     setPeerStates({});
     setAudioCheck(null);
-    setSharing(false);
-    setCamera(false);
+    setScreenStream(null); setVideoStream(null); setCapturing(null);
+    setFocusedVideo(null);
+    if (paper.current && document.fullscreenElement === paper.current) void document.exitFullscreen().catch(() => {});
+    setExpanded(false);
     if (!sending) setRecStatus((status) => ['uploading', 'error', 'done'].includes(status) ? status : 'idle');
   }, [finalizeRecording, playback]);
 
   useEffect(() => {
     return socket?.onMessage((event) => {
       const session = sessionRef.current;
-      if (event.type === 'callParticipantRemoved') {
+      if (event.type === 'callTranscript' && event.recordingId && event.recordingId === uploadRef.current?.recordingId
+        && typeof event.transcribed === 'number' && typeof event.failed === 'number') {
+        uploadRef.current.updateTranscript(event.transcribed, event.failed);
+      } else if (event.type === 'callParticipantRemoved') {
         removalVersion.current++;
         if (session?.callId === event.callId || !session) {
           closeSession();
@@ -231,6 +261,9 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
       } else if (session && event.type === 'signal' && typeof event.from === 'number'
         && (event.callId == null || event.callId === session.callId)) {
         void session.handleSignal(event.from, event.data);
+      } else if (!session && event.type === 'signal' && typeof event.from === 'number' && joining.current
+        && event.callId === joining.current.callId && joining.current.signals.length < 128) {
+        joining.current.signals.push({ from: event.from, data: event.data });
       }
     });
   }, [socket, closeSession]);
@@ -266,7 +299,12 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
         session.startRecording((blob) => upload.push(blob));
         localRecordingIdRef.current = recNow.id;
         setNote(null); setRecStatus('recording');
-      } catch (err) { setError(err instanceof Error ? err.message : 'Enregistrement impossible.'); }
+      } catch (err) {
+        uploadRef.current = null;
+        setError(err instanceof Error ? err.message : 'Enregistrement impossible.');
+        setRecStatus('error');
+        void api.calls.recordingStop(session.callId, recNow.id).then(({ call }) => onCallChange(call)).catch(() => {});
+      }
     }
   }, [call, joined, user.id, finalizeRecording, onCallChange]);
 
@@ -313,36 +351,22 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
     setMuted(next);
   };
 
-  const toggleCamera = async () => {
-    setError(null);
+  const toggleVideo = async (source: VideoSource) => {
     const session = sessionRef.current;
     if (!session) return;
-    try {
-      if (camera) {
-        await session.stopCamera();
-      } else {
-        await session.startCamera();
-      }
-      if (sessionRef.current === session) setCamera(!camera);
-    } catch (err) {
-      setError(normalizeMediaError(err).message);
-    }
-  };
-
-  const toggleScreen = async () => {
     setError(null);
-    const session = sessionRef.current;
-    if (!session) return;
-    try {
-      if (sharing) {
-        await session.stopScreenShare();
-      } else {
-        await session.startScreenShare();
-      }
-      if (sessionRef.current === session) setSharing(!sharing);
-    } catch (err) {
-      setError(normalizeMediaError(err).message);
-    }
+    if (source === 'screen' ? sharing : camera) { session.stopVideo(source); return; }
+    if (capturing) return;
+    setCapturing(source);
+    try { await session.startVideo(source); }
+    catch (err) {
+      if (sessionRef.current !== session) return;
+      if (source === 'screen' && err instanceof DOMException) {
+        setError(err.name === 'NotAllowedError' || err.name === 'AbortError'
+          ? 'Partage d’écran annulé ou refusé. Pour réessayer, sélectionnez un écran ou une fenêtre et autorisez le partage.'
+          : 'Impossible de capturer cet écran. Vérifiez les autorisations de partage du navigateur et du système.');
+      } else setError(normalizeMediaError(err).message);
+    } finally { if (sessionRef.current === session) setCapturing(null); }
   };
 
   const toggleRecord = () => {
@@ -366,16 +390,27 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
     }
   };
 
-  const screenStream = sessionRef.current?.getScreenStream() ?? null;
-  const videoStream = sessionRef.current?.getVideoStream() ?? null;
 
   const videos = useMemo(() => [
     ...(camera && videoStream ? [{ key: 'local-camera', stream: videoStream, label: 'Votre caméra' }] : []),
-    ...(sharing && screenStream ? [{ key: 'local-screen', stream: screenStream, label: 'Votre écran partagé' }] : []),
-    ...peerVideos.filter((video) => video.track.readyState !== 'ended').map((video) => ({ key: video.key, stream: video.stream,
-      label: 'Écran / vidéo de ' + (users.find((member) => member.id === video.peerId)?.name ?? video.peerId) })),
-  ], [camera, videoStream, sharing, screenStream, peerVideos, users]);
-  const selectedVideo = videos.find((video) => video.key === focusedVideo);
+    ...(sharing && previewShare && screenStream ? [{ key: 'local-screen', stream: screenStream, label: 'Votre écran partagé' }] : []),
+    ...peerVideos.filter((video) => video.track.readyState !== 'ended').map((video) => ({ key: video.key, stream: video.stream, remoteScreen: video.source === 'screen',
+      label: (video.source === 'screen' ? 'Écran de ' : video.source === 'camera' ? 'Caméra de ' : 'Vidéo de ') + (users.find((member) => member.id === video.peerId)?.name ?? video.peerId) })),
+  ], [camera, videoStream, sharing, screenStream, previewShare, peerVideos, users]);
+  const remoteScreens = videos.filter((v) => 'remoteScreen' in v && v.remoteScreen);
+  const selectedVideo = focusedVideo === 'mosaic' ? undefined
+    : videos.find((v) => v.key === focusedVideo) ?? remoteScreens[0];
+  const previousSelection = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (focusedVideo === 'mosaic' ? !remoteScreens.length : focusedVideo && focusedVideo !== selectedVideo?.key) {
+      setFocusedVideo(null);
+    }
+    if (previousSelection.current && !selectedVideo && focusedVideo !== 'mosaic') {
+      if (paper.current && document.fullscreenElement === paper.current) void document.exitFullscreen().catch(() => {});
+      setExpanded(false);
+    }
+    previousSelection.current = selectedVideo?.key;
+  }, [focusedVideo, selectedVideo?.key, remoteScreens.length]);
 
   useEffect(() => {
     const changed = () => {
@@ -389,7 +424,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
 
   const toggleFullscreen = async () => {
     if (expanded) {
-      if (document.fullscreenElement === paper.current) await document.exitFullscreen().catch(() => {});
+      if (paper.current && document.fullscreenElement === paper.current) await document.exitFullscreen().catch(() => {});
       setExpanded(false);
     } else {
       setExpanded(true);
@@ -398,12 +433,19 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
     }
   };
   const closeDialog = () => {
-    if (document.fullscreenElement === paper.current) void document.exitFullscreen().catch(() => {});
+    if (paper.current && document.fullscreenElement === paper.current) void document.exitFullscreen().catch(() => {});
     setExpanded(false); onClose();
   };
 
   const recChip = () => {
-    if (rec) return <Chip size="small" color="error" label={`REC — ${rec.startedBy.name}${recordingProgress.saved ? ` · ${recordingProgress.saved} segments sauvegardés` : ''}`} />;
+    if (rec) {
+      const current = rec.id === uploadRef.current?.recordingId;
+      const { saved, transcribed, failed } = recordingProgress;
+      const status = current && saved ? ' · ' + saved + (saved === 1 ? ' segment' : ' segments')
+        + (transcribed ? ' · ' + transcribed + (transcribed === 1 ? ' transcrit' : ' transcrits') : '')
+        + (failed ? ' · ' + failed + ' à reprendre' : '') : '';
+      return <Chip size="small" color="error" label={'REC — ' + rec.startedBy.name + status} />;
+    }
     if (recStatus === 'uploading') return <Chip size="small" color="warning" label="Envoi en cours…" />;
     if (recStatus === 'done') return <Chip size="small" color="success" label="Déposé ✓" />;
     if (recStatus === 'error') return <Chip size="small" color="error" label="Échec" />;
@@ -493,12 +535,24 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
             )}
             {joined && (
               <>
+                {sharing && <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 1 }}>
+                  <Typography variant="body2">Vous partagez votre écran.</Typography>
+                  <Button size="small" onClick={() => setPreviewShare((shown) => !shown)}>
+                    {previewShare ? 'Masquer mon aperçu' : 'Afficher mon aperçu'}
+                  </Button>
+                </Box>}
                 {selectedVideo ? <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 260, mb: 1 }}>
-                  <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setFocusedVideo(null)}>Retour à la mosaïque</Button>
+                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                    {(videos.length > 1 || focusedVideo !== null) && <Button size="small" onClick={() => setFocusedVideo('mosaic')}>Retour à la mosaïque</Button>}
+                    {remoteScreens.filter((v) => v.key !== selectedVideo.key).map((v) =>
+                      <Button key={v.key} size="small" onClick={() => setFocusedVideo(v.key)}>Voir {v.label}</Button>)}
+                  </Box>
                   <CallVideo key={selectedVideo.key} stream={selectedVideo.stream} label={selectedVideo.label} large />
                 </Box> : <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))', gap: 1, mb: 2 }}>
                   {videos.map((video) => <CallVideo key={video.key} stream={video.stream} label={video.label} onExpand={() => setFocusedVideo(video.key)} />)}
-                  {!videos.length && <Alert severity="info">Appel audio en cours. Le chat reste disponible à droite ; ouvrez un partage d’écran pour l’agrandir ou zoomer.</Alert>}
+                  {!videos.length && <Alert severity="info">{sharing
+                    ? 'Aperçu masqué pour éviter de répéter la fenêtre partagée. Les participants voient toujours votre écran.'
+                    : 'Appel audio en cours. Le chat reste disponible à droite.'}</Alert>}
                 </Box>}
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
                   <Button size="small" startIcon={<SoundIcon />} onClick={() => {
@@ -520,12 +574,13 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
                     </IconButton>
                   </Tooltip>
                   <Tooltip title={camera ? 'Éteindre la caméra' : 'Activer la caméra'}>
-                    <IconButton color={camera ? 'error' : 'primary'} onClick={() => void toggleCamera()}>
+                    <IconButton color={camera ? 'error' : 'primary'} disabled={!camera && !!capturing} onClick={() => void toggleVideo('camera')}>
                       {camera ? <VideocamOffIcon /> : <VideocamIcon />}
                     </IconButton>
                   </Tooltip>
                   <Tooltip title={!callCapabilities().screen ? 'Partage d’écran indisponible dans ce navigateur' : sharing ? "Arrêter le partage d'écran" : 'Partager mon écran'}>
-                    <span><IconButton disabled={!callCapabilities().screen} color={sharing ? 'error' : 'primary'} onClick={() => void toggleScreen()}>
+                    <span><IconButton aria-label={sharing ? "Arrêter le partage d'écran" : 'Partager mon écran'}
+                      disabled={!sharing && (!callCapabilities().screen || !!capturing)} color={sharing ? 'error' : 'primary'} onClick={() => void toggleVideo('screen')}>
                       {sharing ? <StopScreenShareIcon /> : <ScreenShareIcon />}
                     </IconButton></span>
                   </Tooltip>

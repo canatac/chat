@@ -1,6 +1,6 @@
 import { api, ApiError } from './api';
 
-export interface RecordingProgress { saved: number; queuedBytes: number; transcribed: number }
+export interface RecordingProgress { saved: number; queuedBytes: number; transcribed: number; failed?: number }
 type Result = Awaited<ReturnType<typeof api.calls.recordingComplete>>;
 
 /** File séquentielle : seuls les segments non acquittés restent côté navigateur. */
@@ -8,6 +8,7 @@ export class RecordingUpload {
   private queue: Blob[] = [];
   private saved = 0;
   private transcribed = 0;
+  private failedSegments = 0;
   private active: Promise<void> | null = null;
   private failed = false;
   private finishing = false;
@@ -25,7 +26,13 @@ export class RecordingUpload {
     if (!this.failed) void this.drain().catch(() => {});
   }
 
-  private report() { this.progress({ saved: this.saved, queuedBytes: this.queue.reduce((n, b) => n + b.size, 0), transcribed: this.transcribed }); }
+  updateTranscript(transcribed: number, failed: number) {
+    this.transcribed = Math.max(this.transcribed, transcribed);
+    this.failedSegments = failed;
+    this.report();
+  }
+
+  private report() { this.progress({ saved: this.saved, queuedBytes: this.queue.reduce((n, b) => n + b.size, 0), transcribed: this.transcribed, failed: this.failedSegments }); }
 
   private drain(): Promise<void> {
     if (this.active) return this.active;
@@ -40,7 +47,7 @@ export class RecordingUpload {
         for (;;) {
           try {
             const result = await api.calls.recordingSegment(this.callId, this.recordingId, this.saved, blob);
-            this.transcribed = result.transcribed; break;
+            this.transcribed = Math.max(this.transcribed, result.transcribed); break;
           } catch (error) {
             const transient = !(error instanceof ApiError) || error.status === 429 || error.status >= 500 || error.status === 408;
             if (!transient || attempts++ >= 2) throw error;

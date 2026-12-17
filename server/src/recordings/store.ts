@@ -120,9 +120,9 @@ export class RecordingStore {
     return rows.reverse().map((r) => `${r.name} [${r.kind}] : ${r.content}`).join('\n').slice(-24000);
   }
 
-  context(callId: number): string {
+  context(callId: number, includeTranscript = true): string {
     const state = this.assistance(callId);
-    const transcript = this.callTranscript(callId);
+    const transcript = includeTranscript ? this.callTranscript(callId) : '';
     return [transcript ? 'Transcription cumulée de l’appel (fin récente) :\n' + transcript.slice(-28000) : '',
       state?.notes && state.notes !== '{}' ? 'Notes provisoires de l’assistant, à vérifier et à rapprocher des propos des participants :\n' + state.notes : '',
       'Questions et échanges écrits associés à l’appel :\n' + this.writtenContext(callId)].filter(Boolean).join('\n\n');

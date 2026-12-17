@@ -13,6 +13,11 @@ import { sttConfigured, transcribeFile } from '../llm/stt.js';
 export const RECORDING_SEGMENT_BYTES = 64 * MiB;
 const allowedAudio = /^audio\/(?:webm|mp4|ogg|mpeg|wav|x-wav|aac|flac)(?:;[^\r\n]{0,80})?$/i;
 
+function audioExtension(mime: string) {
+  const format = mime.split(';')[0].trim().toLowerCase().slice('audio/'.length);
+  return format === 'mp4' ? 'm4a' : format === 'mpeg' ? 'mp3' : format === 'x-wav' ? 'wav' : format;
+}
+
 export class RecordingSegments {
   private locks = new Set<string>();
   private jobs = new Map<string, Promise<void>>();
@@ -31,7 +36,7 @@ export class RecordingSegments {
     const id = recording.id;
     if (this.locks.has(id)) throw new DocumentError(409, 'Un segment de cette prise est déjà en cours d’envoi.');
     const mime = req.get('Content-Type') ?? '';
-    if (!allowedAudio.test(mime)) throw new DocumentError(415, 'Un segment audio webm, m4a, ogg ou wav est requis.');
+    if (!allowedAudio.test(mime)) throw new DocumentError(415, 'Un segment audio WebM, MP4, Ogg, MP3, WAV, AAC ou FLAC est requis.');
     const existing = this.db.recordingSegments.list(id);
     if (index > existing.length || index < 0 || !Number.isSafeInteger(index)) throw new DocumentError(409, 'Ordre des segments incorrect. Réessayer le segment attendu.');
     const size = Number(req.get('Content-Length'));
@@ -71,7 +76,7 @@ export class RecordingSegments {
 
   transcribe(recording: RecordingRow, retry = false): Promise<void> {
     const current = this.jobs.get(recording.id);
-    if (current) return current.then(() => retry ? this.transcribe(recording, false) : undefined);
+    if (current) return current.then(() => retry ? this.transcribe(recording, true) : undefined);
     if (!sttConfigured(this.config) || this.closed) return Promise.resolve();
     const task = this.transcribePending(recording, retry).finally(() => this.jobs.delete(recording.id));
     this.jobs.set(recording.id, task);
@@ -79,22 +84,25 @@ export class RecordingSegments {
   }
 
   private async transcribePending(recording: RecordingRow, retry: boolean) {
+    const attempted = new Set<number>();
     for (;;) {
-      const segment = this.db.recordingSegments.list(recording.id).find((s) => s.transcript === null && (retry || s.error === null));
+      const segment = this.db.recordingSegments.list(recording.id)
+        .find((s) => s.transcript === null && (retry || s.error === null) && !attempted.has(s.idx));
       if (!segment || this.closed) return;
       // Une erreur n'est réessayée qu'une fois par demande explicite.
-      retry = false;
+      attempted.add(segment.idx);
       try {
-        const result = await transcribeFile(this.config, path.join(this.uploadsDir, segment.path), `segment-${segment.idx}.webm`, segment.mime);
+        const mime = segment.mime.split(';')[0].trim().toLowerCase();
+        const result = await transcribeFile(this.config, path.join(this.uploadsDir, segment.path), 'segment-' + segment.idx + '.' + audioExtension(mime), mime);
         this.db.recordingSegments.transcribed(recording.id, segment.idx, result.text, result.durationSeconds);
         this.db.insertUsage({ userId: recording.user_id, messageId: null, command: 'stt-segment', provider: this.config.STT_PROVIDER,
           model: this.config.STT_MODEL, promptTokens: 0, completionTokens: 0, totalTokens: 0,
           costUsd: (result.durationSeconds ?? 0) / 60 * (this.config.STT_COST_PER_AUDIO_MIN ?? 0), error: null });
-        await this.onTranscript(recording);
       } catch (error) {
-        this.db.recordingSegments.failed(recording.id, segment.idx, error instanceof Error ? error.message : 'Transcription impossible.');
-        return;
+        const code = error instanceof Error ? /HTTP \d{3}/.exec(error.message)?.[0] : null;
+        this.db.recordingSegments.failed(recording.id, segment.idx, code ?? 'Transcription impossible.');
       }
+      await this.onTranscript(recording);
     }
   }
 
@@ -105,7 +113,7 @@ export class RecordingSegments {
     const firstMime = segments[0].mime;
     if (segments.some((s) => s.mime.split(';')[0] !== firstMime.split(';')[0])) throw new DocumentError(422, 'Les segments audio doivent conserver le même format.');
     const size = segments.reduce((n, s) => n + s.size, 0);
-    const ext = /mp4/i.test(firstMime) ? 'm4a' : /ogg/i.test(firstMime) ? 'ogg' : /wav/i.test(firstMime) ? 'wav' : 'webm';
+    const ext = audioExtension(firstMime);
     if (segments.length === 1) return { path: segments[0].path, size, mime: firstMime, ext };
     this.locks.add(recording.id);
     const filename = `recording-${randomUUID()}.${ext}`;

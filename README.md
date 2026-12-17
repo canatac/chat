@@ -1,3 +1,5 @@
+**Partages, transcription et comptes rendus** — [Installation, reprise des enregistrements et régénération des anciens comptes rendus](docs/chatroom-correctifs-appels.md).
+
 **Mini-apps temporaires :** demander à `@assistant` de créer un site, un questionnaire ou un sondage de disponibilités. Voir le [guide et la mise à jour](docs/chatroom-mini-apps.md). Les [sites ZIP et leur serveur de test](docs/chatroom-sites-zip.md) s’importent depuis le panneau Mini-apps.
 
 **Appels et assistant :** voir le [guide de mise à jour](docs/chatroom-appels-assistant.md) pour les enregistrements longs, le plein écran, le chat latéral et les mentions `@assistant`. Les anciennes commandes IA avec `/` sont retirées.

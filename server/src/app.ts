@@ -12,7 +12,9 @@ import { hashPassword } from './auth.js';
 import type { Config } from './config.js';
 import { DB, type CallRow, type FileEventListRow, type FileListRow, type FileRow, type FolderRow, type MentionNotificationRow, type MessageRow, type UserRow } from './db.js';
 import { MoveConflicts, moveDecision, planDocumentMove } from './document-moves.js';
-import { deriveDocument, HttpError, type DeriveKind } from './llm/derive.js';
+import { HttpError } from './llm/derive.js';
+import { callRequest, callSource, canTranscribe } from './recordings/requests.js';
+import { RecordingProcessor, processingError } from './recordings/processing.js';
 import { handleCommand } from './llm/run.js';
 import { parseCommand, supportsDocuments } from './llm/commands.js';
 import { restoreDocumentIssue, type DocumentIssue } from './documents/issues.js';
@@ -20,7 +22,7 @@ import { DocumentQueue } from './documents/queue.js';
 import { FileResources } from './documents/resources.js';
 import { DOCUMENT_LIMITS, DocumentError, MiB } from './documents/limits.js';
 import { pricesFor } from './llm/pricing.js';
-import { isAudioMime, sttConfigured, transcribeFile } from './llm/stt.js';
+import { isAudioMime, sttConfigured } from './llm/stt.js';
 import { mentionHints, mentionRecipients, positiveId, resolveMentions, type Mention } from './mentions.js';
 import type { MessageReceipt } from './message-receipts.js';
 import { mountRoomAdmin, parseRoomId, publicAccount } from './room-admin.js';
@@ -55,6 +57,8 @@ export interface PublicFile {
   createdAt: string;
   updatedAt: string | null;
   callId: number | null;
+  artifact: FileRow['meeting_artifact'];
+  sourceFileId: number | null;
   folderId: number | null;
   analysis: { status: FileRow['document_status']; error: string | null; issue: DocumentIssue | null };
 }
@@ -102,6 +106,8 @@ export function toPublicFile(f: FileRow): PublicFile {
     createdAt: new Date(f.created_at).toISOString(),
     updatedAt: f.updated_at ? new Date(f.updated_at).toISOString() : null,
     callId: f.call_id,
+    artifact: f.meeting_artifact,
+    sourceFileId: f.source_file_id,
     folderId: f.folder_id ?? null,
     analysis: { status: f.document_status, error: f.document_error, issue: f.document_status === 'blocked' ? restoreDocumentIssue(f.document_issue, f.document_error) : null },
   };
@@ -391,7 +397,13 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   }
 
   function dispatchCommand(msg: SerializedMessage): void {
-    if (parseCommand(msg.content)) {
+    const command = parseCommand(msg.content);
+    if (command) {
+      const kind = callRequest(command.arg, msg.files.length > 0);
+      if (kind) {
+        trackTask(respondToCallRequest(msg, kind));
+        return;
+      }
       const task = handleCommand(
         {
           db,
@@ -422,90 +434,48 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   }
 
 
-  async function transcribeAndStore(
-    fileRow: FileRow,
-    displayName: string,
-    mime: string,
-    userId: number,
-  ): Promise<FileRow | null> {
-    if (!sttConfigured(config)) return null;
+  function publishArtifact(text: string, file: FileRow) {
+    const publication = db.transaction(() => saveUserMessage(db.getBot().id, text, [], false, [file.id]));
+    publishUserMessage(publication);
+  }
+
+  async function respondToCallRequest(msg: SerializedMessage, kind: 'cr' | 'transcript' | 'choose') {
+    assistantActivity(true);
     try {
-      const bigFile = fileRow.size > (config.STT_MAX_FILE_MB ?? 24) * 1048576;
-      if (bigFile) {
-        postBotMessage(
-          `⚙️ « ${displayName} » (${(fileRow.size / 1048576).toFixed(0)} Mo) : compression + découpage en segments avant transcription — cela peut prendre plusieurs minutes.`,
-        );
+      if (kind === 'choose') {
+        postBotMessage('Pour identifier cette réunion, ouvrez-la dans l’agenda ou joignez sa transcription à votre demande.');
+        return;
       }
-      const result = await transcribeFile(
-        config,
-        path.join(uploadsDir, fileRow.path),
-        displayName,
-        mime,
-        bigFile
-          ? (p) => {
-              if (p.phase === 'prepare') postBotMessage(`⚙️ « ${displayName} » : compression 16 kHz mono en cours…`);
-              else if (p.phase === 'segment') postBotMessage(`🎙️ « ${displayName} » : segment ${p.segment}/${p.totalSegments} transcrit…`);
-            }
-          : undefined,
-      );
-      const text = result.text;
-      if (!text) return null;
-      const costPerMin = config.STT_COST_PER_AUDIO_MIN ?? 0;
-      const sttCost = result.durationSeconds ? (result.durationSeconds / 60) * costPerMin : 0;
-      const date = new Date().toLocaleString('fr-FR');
-      const tName = `🎙️ Transcription — ${displayName} (${date}).txt`;
-      const tFname = `${Date.now()}-tr-${Math.random().toString(36).slice(2, 8)}.txt`;
-      config.fileResources!.writeText(path.join(uploadsDir, tFname), text);
-      const transcriptRow = db.insertFile(
-        db.getBot().id,
-        null,
-        tName,
-        'text/plain',
-        Buffer.byteLength(text),
-        tFname,
-        fileRow.call_id,
-        null,
-        'transcript',
-      );
-      config.documents!.enqueue(db, transcriptRow.id);
-      db.insertUsage({
-        userId,
-        messageId: fileRow.message_id,
-        command: 'stt',
-        provider: config.STT_PROVIDER,
-        model: config.STT_MODEL,
-        promptTokens: 0,
-        completionTokens: 0,
-        totalTokens: 0,
-        costUsd: sttCost,
-        error: null,
-      });
-      logDocEvent(userId, { fileId: transcriptRow.id, folderId: fileRow.folder_id ?? null, action: 'file_transcribed', detail: `« ${displayName} » transcrit (${text.length} caractères)` });
-      docsChanged();
-      return transcriptRow;
-    } catch (err) {
-      db.insertUsage({
-        userId,
-        messageId: fileRow.message_id,
-        command: 'stt',
-        provider: config.STT_PROVIDER,
-        model: config.STT_MODEL,
-        promptTokens: 0,
-        completionTokens: 0,
-        totalTokens: 0,
-        costUsd: 0,
-        error: err instanceof Error ? err.message : String(err),
-      });
-      // remonter l'erreur réelle dans la chat (sinon on ne voit que le silence) — le fichier reste réessayable (🎙️)
-      try {
-        const errMsg = (err instanceof Error ? err.message : String(err)).slice(0, 300);
-        postBotMessage(
-          `⚠️ Transcription échouée pour « ${displayName} » : ${errMsg} — le fichier reste disponible, réessaie avec le bouton 🎙️ dans l'espace documentaire.`,
-        );
-      } catch {
-        // ignore
+      const source = callSource(db, db.listFilesByMessage(msg.id));
+      if (!mayProcess(source, msg.user.id)) throw new HttpError(403, 'Cette réunion est réservée aux participants invités.');
+      if (kind === 'transcript' && !canTranscribe(source)) {
+        throw new HttpError(400, 'Pour transcrire une réunion, joignez un enregistrement audio.');
       }
-      return null;
+      const result = kind === 'cr' ? await processor.derive(source, 'cr', msg.user.id)
+        : source.meeting_artifact === 'transcript' ? source : await processor.transcribe(source, msg.user.id);
+      publishArtifact((kind === 'cr' ? 'Compte rendu' : 'Transcription') + ' de « ' + source.name + ' ».', result);
+    } catch (error) {
+      postBotMessage(processingError(error).message);
+    } finally { assistantActivity(false); }
+  }
+
+  async function processAudio(file: FileRow, automaticReport = false) {
+    if (!sttConfigured(config)) return;
+    let transcript: FileRow;
+    try {
+      transcript = await processor.transcribe(file, file.user_id);
+    } catch (error) {
+      postBotMessage('Transcription de « ' + file.name + ' » interrompue. ' + processingError(error).message);
+      return;
+    }
+    if (!automaticReport || !file.call_id || !db.recordingSegments.assistance(file.call_id)?.enabled || !config.LLM_MODEL) return;
+    try {
+      const report = await processor.derive(transcript, 'cr', file.user_id);
+      if (db.recordingSegments.assistance(file.call_id)?.enabled) {
+        publishArtifact('📝 Compte rendu et actions à suivre de l’appel. Les propositions de l’IA restent à valider par les participants.', report);
+      }
+    } catch (error) {
+      postBotMessage('La transcription de « ' + file.name + ' » est sauvegardée. Compte rendu indisponible. ' + processingError(error).message);
     }
   }
 
@@ -732,7 +702,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     }
     const cmd = parseCommand(parsed.data.content);
     if (fileIds.length && cmd && !supportsDocuments(cmd)) {
-      res.status(400).json({ error: 'Utiliser /ask, /resume ou /solve avec un document joint.' });
+      res.status(400).json({ error: 'Adressez votre demande à @assistant avec le document joint.' });
       return;
     }
     res.status(201).json({ message: postMessage(req.user?.id ?? -1, parsed.data.content, parsed.data.mentions, fileIds) });
@@ -800,7 +770,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
 
   async function indexUploadedDocument(file: FileRow): Promise<void> {
     config.documents!.enqueue(db, file.id);
-    if (isAudioMime(file.mime, file.name)) await transcribeAndStore(file, file.name, file.mime, file.user_id);
+    if (isAudioMime(file.mime, file.name)) trackTask(processAudio(file));
   }
 
   app.get('/api/documents/resources', (_req, res) => {
@@ -988,12 +958,19 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     });
   });
 
+  // Ne supprimer les morceaux conservés pour une reprise qu’après validation de la transaction.
+  const pendingRemoval = new WeakMap<FileRow, string[]>();
+
   function deleteDocumentRows(userId: number, files: FileRow[], folders: FolderRow[]): void {
     const folderIds = new Set(folders.map(({ id }) => id));
     for (const file of files) {
       const source = file.folder_id !== null && folderIds.has(file.folder_id)
         ? 'suppression du dossier' : `${(file.size / 1048576).toFixed(1)} Mo`;
       logDocEvent(userId, { fileId: file.id, folderId: file.folder_id, action: 'file_deleted', detail: `fichier « ${file.name} » supprimé (${source})` });
+      if (file.meeting_artifact === 'recording') {
+        const take = db.getRecordingByFile(file.id);
+        if (take) pendingRemoval.set(file, db.recordingSegments.list(take.id).map((part) => part.path));
+      }
       db.deleteFile(file.id);
     }
     for (let index = folders.length - 1; index >= 0; index--) {
@@ -1006,7 +983,10 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   function removeDeletedBytes(files: FileRow[]): void {
     for (const file of files) {
       try {
-        fs.rmSync(path.join(uploadsDir, file.path), { force: true });
+        for (const entry of new Set([file.path, ...pendingRemoval.get(file) ?? []])) {
+          fs.rmSync(path.join(uploadsDir, entry), { force: true });
+        }
+        pendingRemoval.delete(file);
       } catch (error) {
         console.error('Nettoyage du fichier supprimé impossible', roomId, file.id, (error as NodeJS.ErrnoException).code);
       }
@@ -1328,9 +1308,26 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     publishUserMessage(publication);
   });
   const recordingSegments = new RecordingSegments(config, db, uploadsDir, async (recording) => {
-    broadcast({ type: 'callTranscript', callId: recording.call_id, ...recordingSegments.status(recording.id) });
+    broadcast({ type: 'callTranscript', callId: recording.call_id, recordingId: recording.id, ...recordingSegments.status(recording.id) });
     trackTask(callAssistant.consider(recording.call_id));
   });
+
+  const processor = new RecordingProcessor({
+    db, config, uploadsDir, segments: recordingSegments, progress: postBotMessage,
+    saved: (userId, source, result) => {
+      logDocEvent(userId, { fileId: result.id, folderId: result.folder_id,
+        action: result.meeting_artifact === 'transcript' ? 'file_transcribed' : 'file_derived',
+        detail: '« ' + result.name + ' » produit depuis « ' + source.name + ' »' });
+      docsChanged();
+    },
+  });
+
+  function mayProcess(file: FileRow, userId: number) {
+    if (!file.call_id) return true;
+    const call = db.getCallById(file.call_id);
+    const account = directory.getAccount(userId);
+    return !!call && !!account && (call.meeting_id === null || canEnterMeeting(db, call.meeting_id, userId, directory.role(account)));
+  }
 
   function ownedRecording(req: express.Request) {
     const recording = db.getRecording(String(req.params.recordingId));
@@ -1386,30 +1383,8 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       });
       broadcast({ type: 'message', message: serializeRoomMessage(db, db.getMessageById(file.message_id!)!) });
       docsChanged();
-      trackTask((async () => {
-        await recordingSegments.transcribe(recording, true);
-        const parts = db.recordingSegments.list(recording.id);
-        if (sttConfigured(config) && parts.some((part) => part.transcript === null)) {
-          postBotMessage('Certains segments de l’appel restent à transcrire. L’audio est sauvegardé ; le compte rendu automatique attend une transcription complète.'); return;
-        }
-        if (sttConfigured(config)) {
-          const text = parts.map((part) => part.transcript ?? '').join('\n\n');
-          const transcriptPath = `transcript-${randomUUID()}.txt`;
-          config.fileResources!.writeText(path.join(uploadsDir, transcriptPath), text);
-          const transcript = db.insertFile(db.getBot().id, null, `Transcription — ${file.name}.txt`, 'text/plain', Buffer.byteLength(text), transcriptPath, recording.call_id, null, 'transcript');
-          config.documents!.enqueue(db, transcript.id);
-          docsChanged();
-          if (db.recordingSegments.assistance(recording.call_id)?.enabled && config.LLM_MODEL && text.trim().length >= 100) {
-            try {
-              await config.documents!.waitReady(db, transcript.id);
-              const report = await deriveDocument({ db, config, uploadsDir, userId: recording.user_id }, transcript, 'cr');
-              const publication = db.transaction(() => saveUserMessage(db.getBot().id, '📝 Compte rendu et actions à suivre de l’appel. Les propositions de l’IA restent à valider par les participants.', [], true, [report.id]));
-              publishUserMessage(publication); docsChanged();
-            } catch { postBotMessage('Le compte rendu automatique n’a pas pu être généré. La transcription est sauvegardée ; vérifier LinGuard et la configuration IA puis réessayer depuis les documents.'); }
-          }
-        }
-        recordingSegments.removeSources(recording.id, assembled.path);
-      })());
+      if (sttConfigured(config)) trackTask(processAudio(file, true));
+      else recordingSegments.removeSources(recording.id, assembled.path);
       res.status(201).json({ file: toPublicFile(file), transcriptPending: sttConfigured(config) });
     } catch (error) { res.status(error instanceof DocumentError ? error.statusCode : 500).json({ error: error instanceof DocumentError ? error.message : 'Finalisation impossible. Les segments restent conservés ; réessayer.' }); }
     finally { if (id) finalizingTakes.delete(id); }
@@ -1514,7 +1489,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     const message = serializeRoomMessage(db, messageRow);
     broadcast({ type: 'message', message });
 
-    void transcribeAndStore(fileRow, displayName, uploaded.mimetype, req.user?.id ?? -1);
+    trackTask(processAudio(fileRow));
 
     res.status(201).json({ file: toPublicFile(fileRow), message, transcriptPending: sttConfigured(config), recordingId });
   });
@@ -1532,47 +1507,36 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       res.status(400).json({ error: 'kind requis : "resume" ou "cr"' });
       return;
     }
+    const userId = req.user?.id ?? -1;
+    if (!mayProcess(file, userId)) {
+      res.status(403).json({ error: 'Cette réunion est réservée aux participants invités.' }); return;
+    }
     try {
-      const kind: DeriveKind = parsed.data.kind;
-      const row = await deriveDocument({ db, config, userId: req.user?.id ?? -1, uploadsDir }, file, kind);
-      logDocEvent(req.user?.id ?? -1, { fileId: row.id, folderId: row.folder_id ?? null, action: 'file_derived', detail: `${kind === 'cr' ? 'compte-rendu' : 'résumé'} généré depuis « ${file.name} »` });
-      docsChanged();
+      const row = await processor.derive(file, parsed.data.kind, userId);
       res.status(201).json({ file: { ...toPublicFile(row), messageId: row.message_id, user: toPublicUser(db.getUserById(row.user_id)!) } });
     } catch (err) {
-      if (err instanceof HttpError || err instanceof DocumentError) {
-        res.status(err.statusCode).json({ error: err.message });
-        return;
-      }
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Erreur dérivation' });
+      const error = processingError(err);
+      res.status(error.statusCode).json({ error: error.message });
     }
   });
 
   app.post('/api/files/:id/transcribe', async (req, res) => {
     const file = db.getFileById(Number(req.params.id));
-    if (!file) {
-      res.status(404).json({ error: 'Fichier introuvable' });
-      return;
-    }
+    if (!file) { res.status(404).json({ error: 'Fichier introuvable' }); return; }
     if (!isAudioMime(file.mime, file.name)) {
-      res.status(400).json({ error: "Ce fichier n'est pas un fichier audio" });
-      return;
+      res.status(400).json({ error: "Ce fichier n'est pas un fichier audio" }); return;
     }
-    if (!sttConfigured(config)) {
-      res.status(503).json({ error: 'STT non configuré : définir STT_BASE_URL et/ou STT_API_KEY dans le .env' });
-      return;
+    const userId = req.user?.id ?? -1;
+    if (!mayProcess(file, userId)) {
+      res.status(403).json({ error: 'Cette réunion est réservée aux participants invités.' }); return;
     }
-    const row = await transcribeAndStore(file, file.name, file.mime, req.user?.id ?? -1);
-    if (!row) {
-      res.status(502).json({ error: 'Transcription vide ou en erreur (voir llm_usage)' });
-      return;
+    try {
+      const row = await processor.transcribe(file, userId);
+      res.status(201).json({ file: { ...toPublicFile(row), messageId: row.message_id, user: toPublicUser(db.getUserById(row.user_id)!) } });
+    } catch (err) {
+      const error = processingError(err);
+      res.status(error.statusCode).json({ error: error.message });
     }
-    res.status(201).json({
-      file: {
-        ...toPublicFile(row),
-        messageId: row.message_id,
-        user: toPublicUser(db.getUserById(row.user_id)!),
-      },
-    });
   });
 
   app.get('/api/admin/stats', adminOnly, (req, res) => {
@@ -1737,7 +1701,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     docsChanged();
   });
   return { app, db, broadcast, connect, onlineUserIds, activateContact, removeMember, revokeSessions, archive, guard, integrationNotification,
-    commandsDone: async () => { await recordingSegments.close(); while (commandTasks.size) await Promise.allSettled([...commandTasks]); } };
+    commandsDone: async () => { while (commandTasks.size) await Promise.allSettled([...commandTasks]); await recordingSegments.close(); } };
 }
 
 export function createServer(config: Config, dataDir: string, analyzer?: AnalyzerFactory): ServerContext {

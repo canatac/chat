@@ -82,11 +82,13 @@ export interface SttProgress {
 export type SttProgressCb = (p: SttProgress) => void;
 
 export function parseTranscriptionVerboseJson(json: unknown): TranscriptionResult {
-  const j = json as { text?: string; duration?: number; usage?: { duration?: number; seconds?: number; input_tokens?: number } };
-  const durationSeconds = j.duration ?? j.usage?.duration ?? j.usage?.seconds ?? null;
-  const text = j.text ?? '';
-  if (!text) throw new Error('Réponse STT invalide (pas de texte)');
-  return { text, durationSeconds };
+  const j = json as { text?: string; segments?: unknown[]; duration?: number; usage?: { duration?: number; seconds?: number; input_tokens?: number } };
+  if (!j || typeof j.text !== 'string' || (!j.text.trim() && !(Array.isArray(j.segments) && j.segments.length === 0))) {
+    throw new Error('Réponse STT invalide (pas de texte)');
+  }
+  const duration = j.duration ?? j.usage?.duration ?? j.usage?.seconds;
+  const durationSeconds = typeof duration === 'number' && Number.isFinite(duration) && duration >= 0 ? duration : null;
+  return { text: j.text.trim(), durationSeconds };
 }
 
 export function ffmpegAvailable(): boolean {
@@ -155,20 +157,27 @@ async function transcribeOneFile(
   // 5 min de base + ~6 s par Mo, minimum 5 min.
   const sizeMb = fs.statSync(filePath).size / 1048576;
   const timeoutMs = Math.max(300_000, 300_000 + Math.round(sizeMb) * 6_000);
-  const res = await fetch(req.url, {
-    method: 'POST',
-    headers: req.headers,
-    body: fd,
-    signal: AbortSignal.timeout(timeoutMs),
+  const send = () => fetch(req.url, {
+    method: 'POST', headers: req.headers, body: fd, signal: AbortSignal.timeout(timeoutMs),
   });
+  let res = await send();
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
-    throw new Error(`Erreur STT (HTTP ${res.status}) : ${detail.slice(0, 300)}`);
+    if ((res.status === 400 || res.status === 422) && /response_format|verbose_json/i.test(detail)) {
+      fd.set('response_format', 'json');
+      res = await send();
+    } else throw new Error('Erreur STT (HTTP ' + res.status + ') : ' + detail.slice(0, 300));
   }
-  if (withDuration) {
-    return parseTranscriptionVerboseJson(await res.json());
+  if (!res.ok) throw new Error('Erreur STT (HTTP ' + res.status + ')');
+  const body = (await res.text()).trim();
+  const type = res.headers.get('content-type') ?? '';
+  if (!body || /text\/html/i.test(type) || /^<(?:!doctype|html)/i.test(body)) throw new Error('Réponse STT invalide ou vide.');
+  if (/json/i.test(type) || body.startsWith('{')) {
+    let json: unknown;
+    try { json = JSON.parse(body); } catch { throw new Error('Réponse JSON du service STT invalide.'); }
+    return parseTranscriptionVerboseJson(json);
   }
-  return { text: (await res.text()).trim(), durationSeconds: null };
+  return { text: body, durationSeconds: null };
 }
 
 /**
@@ -184,7 +193,8 @@ export async function transcribeFile(
   const limit = Math.max(cfg.RECORDING_MAX_MB, cfg.MAX_LINK_FETCH_MB, cfg.MAX_UPLOAD_MB) * 1048576;
   if (fs.statSync(filePath).size > limit) throw new Error('Média au-delà du plafond configuré.');
   const task = async () => {
-    const release = cfg.fileResources?.writer(64 * 1048576);
+    const needsTemporaryFile = fs.statSync(filePath).size > Math.min(cfg.STT_MAX_FILE_MB ?? 24, 64) * 1048576;
+    const release = needsTemporaryFile ? cfg.fileResources?.writer(64 * 1048576) : undefined;
     try { return await transcribeFileBounded(cfg, filePath, filename, mime, onProgress); }
     finally { release?.(); }
   };

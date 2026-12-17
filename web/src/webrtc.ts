@@ -1,9 +1,14 @@
 import { api } from './api';
 import type { ChatSocket } from './ws';
 
+export type VideoSource = 'camera' | 'screen';
+interface VideoDescription { mid: string; source: VideoSource }
+
 export interface CallSessionHandlers {
   onAudioTrack: (peerId: number, track: MediaStreamTrack, stream: MediaStream) => void;
-  onVideoTrack: (peerId: number, track: MediaStreamTrack, stream: MediaStream) => void;
+  onVideoTrack: (peerId: number, track: MediaStreamTrack, stream: MediaStream, source?: VideoSource) => void;
+  onVideoRemoved: (peerId: number, track: MediaStreamTrack) => void;
+  onLocalVideo: (source: VideoSource, stream: MediaStream | null) => void;
   onPeerRemoved: (peerId: number) => void;
   onPeerState: (peerId: number, state: string) => void;
 }
@@ -26,11 +31,14 @@ interface Peer {
   pc: RTCPeerConnection;
   polite: boolean;
   makingOffer: boolean;
+  remoteReady: boolean;
   ignoreOffer: boolean;
   pendingCandidates: RTCIceCandidateInit[];
   remoteSet: boolean;
   audioStream: MediaStream;
-  videoTracks: Set<MediaStreamTrack>;
+  settingAnswer: boolean;
+  videos: Map<MediaStreamTrack, { stream: MediaStream; mid: string | null; detach: () => void }>;
+  remoteSources: Map<string, VideoSource>;
   iceRestarted: boolean;
   disconnectTimer: number | null;
 }
@@ -94,14 +102,6 @@ export class CallSession {
     return this.localStream;
   }
 
-  getScreenStream(): MediaStream | null {
-    return this.screenStream;
-  }
-
-  getVideoStream(): MediaStream | null {
-    return this.videoStream;
-  }
-
   hasPeer(peerId: number): boolean {
     return this.peers.has(peerId);
   }
@@ -127,11 +127,14 @@ export class CallSession {
       pc,
       polite: this.userId < peerId,
       makingOffer: false,
+      remoteReady: false,
       ignoreOffer: false,
       pendingCandidates: [],
       remoteSet: false,
       audioStream: new MediaStream(),
-      videoTracks: new Set(),
+      settingAnswer: false,
+      videos: new Map(),
+      remoteSources: new Map(),
       iceRestarted: false,
       disconnectTimer: null,
     };
@@ -140,19 +143,10 @@ export class CallSession {
     if (this.videoStream) for (const t of this.videoStream.getTracks()) pc.addTrack(t, this.videoStream);
     if (this.screenStream) for (const t of this.screenStream.getTracks()) pc.addTrack(t, this.screenStream);
 
-    pc.onnegotiationneeded = async () => {
-      try {
-        peer.makingOffer = true;
-        await pc.setLocalDescription();
-        this.sendSignal(peerId, { sdp: pc.localDescription });
-      } catch (err) {
-        console.error('negotiationneeded', err);
-      } finally {
-        peer.makingOffer = false;
-      }
-    };
+    // L'événement WebRTC regroupe les ajouts et retraits, y compris pendant une autre offre.
+    pc.onnegotiationneeded = () => void this.negotiate(peerId, peer);
     pc.onicecandidate = (ev) => {
-      if (ev.candidate) this.sendSignal(peerId, { candidate: ev.candidate.toJSON() });
+      if (this.peers.get(peerId) === peer && ev.candidate) this.sendSignal(peerId, { candidate: ev.candidate.toJSON() });
     };
     pc.ontrack = (event) => {
       if (this.peers.get(peerId) === peer) this.onTrack(peerId, event);
@@ -160,30 +154,68 @@ export class CallSession {
     pc.onconnectionstatechange = () => {
       if (this.peers.get(peerId) === peer) this.onConnState(peerId);
     };
+    // La présence HTTP peut précéder la création de la session média. Les deux
+    // extrémités se signalent dès que leur gestionnaire WebSocket est prêt.
+    this.sendSignal(peerId, { media: peer.polite ? 'hello' : 'ready' });
     return peer;
+  }
+
+  private async negotiate(peerId: number, peer: Peer) {
+    const { pc } = peer;
+    // Un seul émetteur initie la connexion. Firefox peut conserver les paramètres
+    // ICE d’une offre initiale annulée quand les deux côtés négocient à la fois.
+    if (!pc.remoteDescription && (!peer.polite || !peer.remoteReady)) return;
+    if (this.peers.get(peerId) !== peer || peer.makingOffer || pc.signalingState !== 'stable') return;
+    try {
+      peer.makingOffer = true;
+      await pc.setLocalDescription();
+      this.sendDescription(peerId, peer);
+    } catch (err) {
+      if (this.peers.get(peerId) === peer) console.error('negotiationneeded', err);
+    } finally { peer.makingOffer = false; }
+  }
+
+  private sendDescription(peerId: number, peer: Peer): void {
+    if (this.peers.get(peerId) !== peer || !peer.pc.localDescription) return;
+    const videos: VideoDescription[] = [];
+    for (const { sender, mid } of peer.pc.getTransceivers()) {
+      if (mid === null || sender.track?.kind !== 'video') continue;
+      videos.push({ mid, source: this.screenStream?.getTracks().includes(sender.track) ? 'screen' : 'camera' });
+    }
+    this.sendSignal(peerId, { sdp: peer.pc.localDescription, videos });
   }
 
   private onTrack(peerId: number, ev: RTCTrackEvent): void {
     const peer = this.peers.get(peerId);
     if (!peer) return;
     const track = ev.track;
-    this.unlockAudio();
-    track.onended = () => {
-      if (track.kind === 'audio') {
-        peer.audioStream.removeTrack(track);
-        this.detachFromMix(track);
-      } else {
-        peer.videoTracks.delete(track);
-      }
-    };
     if (track.kind === 'audio') {
+      this.unlockAudio();
+      track.onended = () => { peer.audioStream.removeTrack(track); this.detachFromMix(track); };
       if (!peer.audioStream.getTracks().includes(track)) peer.audioStream.addTrack(track);
       if (this.isRecording()) this.attachToMix(track);
       this.handlers.onAudioTrack(peerId, track, peer.audioStream);
-    } else if (track.kind === 'video') {
-      peer.videoTracks.add(track);
-      this.handlers.onVideoTrack(peerId, track, ev.streams[0]);
+      return;
     }
+    if (track.kind !== 'video') return;
+    // removeTrack côté émetteur peut ne déclencher que removetrack sur le flux distant.
+    // Un simple mute, notamment pendant une perte de paquets, ne termine pas le partage.
+    peer.videos.get(track)?.detach();
+    const remote = ev.streams[0];
+    const mid = ev.transceiver.mid;
+    const stream = new MediaStream([track]);
+    const remove = (event: MediaStreamTrackEvent) => { if (event.track === track) detach(); };
+    const detach = () => {
+      track.removeEventListener('ended', detach);
+      remote?.removeEventListener('removetrack', remove);
+      if (peer.videos.get(track)?.stream !== stream) return;
+      peer.videos.delete(track);
+      if (this.peers.get(peerId) === peer) this.handlers.onVideoRemoved(peerId, track);
+    };
+    peer.videos.set(track, { stream, mid, detach });
+    track.addEventListener('ended', detach);
+    remote?.addEventListener('removetrack', remove);
+    this.handlers.onVideoTrack(peerId, track, stream, mid === null ? undefined : peer.remoteSources.get(mid));
   }
 
   private onConnState(peerId: number): void {
@@ -231,6 +263,7 @@ export class CallSession {
     this.peers.delete(peerId);
     if (peer.disconnectTimer) clearTimeout(peer.disconnectTimer);
     for (const t of peer.audioStream.getTracks()) this.detachFromMix(t);
+    for (const video of peer.videos.values()) video.detach();
     try {
       peer.pc.close();
     } catch {
@@ -244,40 +277,50 @@ export class CallSession {
     for (const id of this.peers.keys()) {
       if (!present.has(id)) this.removePeer(id);
     }
-    for (const id of present) void this.connectTo(id);
-  }
-
-  async connectTo(peerId: number): Promise<void> {
-    if (this.closed || peerId === this.userId || this.peers.has(peerId)) return;
-    this.createPeer(peerId);
-    await this.renegotiate(peerId);
-  }
-
-  private async renegotiate(peerId: number): Promise<void> {
-    const peer = this.peers.get(peerId);
-    if (!peer || peer.makingOffer) return;
-    try {
-      peer.makingOffer = true;
-      await peer.pc.setLocalDescription();
-      this.sendSignal(peerId, { sdp: peer.pc.localDescription });
-    } catch (err) {
-      console.error('renegotiate', err);
-    } finally {
-      peer.makingOffer = false;
+    if (!this.closed) for (const id of present) {
+      if (id !== this.userId && !this.peers.has(id)) this.createPeer(id);
     }
   }
 
   async handleSignal(from: number, data: unknown): Promise<void> {
-    if (this.closed || from === this.userId) return;
+    if (this.closed || from === this.userId || !data || typeof data !== 'object') return;
     const peer = this.peers.get(from) ?? this.createPeer(from);
     const pc = peer.pc;
-    const d = data as { sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit };
+    const d = data as { media?: string; sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit; videos?: VideoDescription[] };
+    if (d.media === 'hello' && !peer.polite) {
+      this.sendSignal(from, { media: 'ready' });
+      return;
+    }
+    if (d.media === 'ready' && peer.polite && !peer.remoteReady && !pc.remoteDescription) {
+      peer.remoteReady = true;
+      await this.negotiate(from, peer);
+      return;
+    }
     try {
       if (d.sdp) {
-        const offerCollision = d.sdp.type === 'offer' && (peer.makingOffer || pc.signalingState !== 'stable');
+        const readyForOffer = !peer.makingOffer && (pc.signalingState === 'stable' || peer.settingAnswer);
+        const offerCollision = d.sdp.type === 'offer' && !readyForOffer;
         peer.ignoreOffer = !peer.polite && offerCollision;
         if (peer.ignoreOffer) return;
-        await pc.setRemoteDescription(d.sdp);
+        peer.settingAnswer = d.sdp.type === 'answer';
+        try { await pc.setRemoteDescription(d.sdp); }
+        finally { peer.settingAnswer = false; }
+        if (this.peers.get(from) !== peer) return;
+        if (Array.isArray(d.videos)) {
+          const sources = new Map<string, VideoSource>();
+          for (const video of d.videos) {
+            if (typeof video?.mid === 'string' && (video.source === 'screen' || video.source === 'camera')) {
+              sources.set(video.mid, video.source);
+            }
+          }
+          peer.remoteSources = sources;
+          for (const [track, video] of peer.videos) {
+            if (video.mid === null) continue;
+            const source = sources.get(video.mid);
+            if (!source) video.detach();
+            else this.handlers.onVideoTrack(from, track, video.stream, source);
+          }
+        }
         peer.remoteSet = true;
         for (const c of peer.pendingCandidates.splice(0)) {
           try {
@@ -288,7 +331,7 @@ export class CallSession {
         }
         if (d.sdp.type === 'offer') {
           await pc.setLocalDescription();
-          this.sendSignal(from, { sdp: pc.localDescription });
+          this.sendDescription(from, peer);
         }
       } else if (d.candidate) {
         if (!peer.remoteSet) {
@@ -302,7 +345,7 @@ export class CallSession {
         }
       }
     } catch (err) {
-      console.error('handleSignal', err);
+      if (this.peers.get(from) === peer) console.error('handleSignal', err);
     }
   }
 
@@ -312,78 +355,46 @@ export class CallSession {
     });
   }
 
-  async startCamera(): Promise<MediaStream> {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-    if (this.closed) {
-      stream.getTracks().forEach((track) => track.stop());
-      return stream;
-    }
-    this.videoStream = stream;
-    const track = stream.getVideoTracks()[0];
-    for (const peerId of [...this.peers.keys()]) {
-      const peer = this.peers.get(peerId);
-      if (peer && this.videoStream) {
-        peer.pc.addTrack(track, this.videoStream);
-        await this.renegotiate(peerId);
+  private readonly capturing = new Set<VideoSource>();
+
+  async startVideo(source: VideoSource): Promise<void> {
+    if (this.closed || this.capturing.has(source) || (source === 'screen' ? this.screenStream : this.videoStream)) return;
+    this.capturing.add(source);
+    try {
+      const stream = source === 'screen'
+        ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+        : await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      const track = stream.getVideoTracks()[0];
+      if (this.closed || !track || track.readyState === 'ended') {
+        stream.getTracks().forEach((t) => t.stop());
+        if (!this.closed) throw new Error('La capture vidéo a été interrompue. Réessayez.');
+        return;
       }
-    }
-    return stream;
+      if (source === 'screen') this.screenStream = stream;
+      else this.videoStream = stream;
+      track.onended = () => this.stopVideo(source, stream);
+      try {
+        for (const { pc } of this.peers.values()) pc.addTrack(track, stream);
+        this.handlers.onLocalVideo(source, stream);
+      } catch (error) {
+        this.stopVideo(source, stream);
+        throw error;
+      }
+    } finally { this.capturing.delete(source); }
   }
 
-  async stopCamera(): Promise<void> {
-    if (!this.videoStream) return;
-    const tracks = this.videoStream.getTracks();
-    for (const t of tracks) t.stop();
-    for (const peerId of [...this.peers.keys()]) {
-      const peer = this.peers.get(peerId);
-      if (!peer) continue;
-      for (const sender of peer.pc.getSenders()) {
-        if (sender.track && tracks.includes(sender.track)) peer.pc.removeTrack(sender);
-      }
-      await this.renegotiate(peerId);
+  stopVideo(source: VideoSource, expected?: MediaStream): void {
+    const stream = source === 'screen' ? this.screenStream : this.videoStream;
+    if (!stream || (expected && stream !== expected)) return;
+    if (source === 'screen') this.screenStream = null;
+    else this.videoStream = null;
+    const tracks = stream.getTracks();
+    for (const track of tracks) { track.onended = null; track.stop(); }
+    this.handlers.onLocalVideo(source, null);
+    for (const { pc } of this.peers.values()) {
+      if (pc.signalingState === 'closed') continue;
+      for (const sender of pc.getSenders()) if (sender.track && tracks.includes(sender.track)) pc.removeTrack(sender);
     }
-    this.videoStream = null;
-  }
-
-  async startScreenShare(): Promise<MediaStream> {
-    if (!('getDisplayMedia' in navigator.mediaDevices)) {
-      throw new Error("Partage d'écran non supporté par ce navigateur (ex. Safari iOS). Utilise un PC ou un téléphone Android.");
-    }
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-    if (this.closed) {
-      stream.getTracks().forEach((track) => track.stop());
-      return stream;
-    }
-    this.screenStream = stream;
-    const track = stream.getVideoTracks()[0];
-    if (track) {
-      track.onended = () => {
-        void this.stopScreenShare();
-      };
-    }
-    for (const peerId of [...this.peers.keys()]) {
-      const peer = this.peers.get(peerId);
-      if (peer && this.screenStream) {
-        for (const t of this.screenStream.getTracks()) peer.pc.addTrack(t, this.screenStream);
-        await this.renegotiate(peerId);
-      }
-    }
-    return stream;
-  }
-
-  async stopScreenShare(): Promise<void> {
-    if (!this.screenStream) return;
-    const tracks = this.screenStream.getTracks();
-    for (const t of tracks) t.stop();
-    for (const peerId of [...this.peers.keys()]) {
-      const peer = this.peers.get(peerId);
-      if (!peer) continue;
-      for (const sender of peer.pc.getSenders()) {
-        if (sender.track && tracks.includes(sender.track)) peer.pc.removeTrack(sender);
-      }
-      await this.renegotiate(peerId);
-    }
-    this.screenStream = null;
   }
 
   private pickRecorderMimeType(): string {
@@ -503,8 +514,7 @@ export class CallSession {
     this.closed = true;
     this.stopRecording();
     for (const t of this.localStream?.getTracks() ?? []) t.stop();
-    for (const t of this.screenStream?.getTracks() ?? []) t.stop();
-    for (const t of this.videoStream?.getTracks() ?? []) t.stop();
+    for (const t of [...this.screenStream?.getTracks() ?? [], ...this.videoStream?.getTracks() ?? []]) { t.onended = null; t.stop(); }
     for (const peerId of [...this.peers.keys()]) this.removePeer(peerId);
     this.localStream = null;
     this.videoStream = null;

@@ -16,6 +16,9 @@ export interface WsEvent {
   from?: number;
   data?: unknown;
   callId?: number | null;
+  recordingId?: string;
+  transcribed?: number;
+  failed?: number;
   error?: string;
   typing?: ConversationActivity['typing'];
   assistantResponding?: boolean;

@@ -46,6 +46,8 @@ interface AttendeeRow {
 }
 
 interface ArtifactRow {
+  callId: number;
+  sourceFileId: number | null;
   id: number;
   name: string;
   mime: string;
@@ -261,7 +263,7 @@ export class AgendaStore {
   }
 
   artifacts(id: number): ArtifactRow[] {
-    return this.db.prepare(`SELECT f.id, f.name, f.mime, f.size, f.meeting_artifact AS kind
+    return this.db.prepare(`SELECT f.id, f.name, f.mime, f.size, f.call_id AS callId, f.source_file_id AS sourceFileId, f.meeting_artifact AS kind
       FROM files f JOIN calls c ON c.id = f.call_id WHERE c.meeting_id = ? AND f.meeting_artifact IS NOT NULL
       ORDER BY f.created_at DESC, f.id DESC`).all(id) as unknown as ArtifactRow[];
   }

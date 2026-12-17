@@ -22,11 +22,17 @@ Après finalisation de la prise, la transcription cumulée est sauvegardée. Si 
 
 ## Affichage pendant l’appel
 
+Le premier écran reçu s’ouvre en grand. L’aperçu local reste masqué tant que vous ne choisissez pas **Afficher mon aperçu**. Les autres écrans partagés restent accessibles individuellement ou en mosaïque.
+
 Chaque vidéo ou partage dispose des boutons **Agrandir**, **Zoomer**, **Dézoomer** et **Ajuster**. Le zoom va de 50 à 300 %, avec défilement pour parcourir l’image agrandie. **Retour à la mosaïque** restaure les vignettes.
 
 Le bouton **Plein écran** agrandit l’ensemble de l’appel, chat compris, avec repli sur une fenêtre étendue si le navigateur refuse son API plein écran. Le chat reste à droite sur ordinateur. Sur mobile, il se déploie comme volet latéral superposé. Il peut être rétracté et réouvert sans quitter l’appel ni arrêter le partage. Le brouillon du volet reste monté lorsqu’il est rétracté.
 
 ## Mise à jour
+
+Pour la version actuelle, suivre [les instructions du ZIP de correction des appels](chatroom-correctifs-appels.md).
+
+### Ancienne installation par patch
 
 Base du patch : `c5d1e66` (PR 40, accès réseau Tika). Sauvegarder les données selon la procédure habituelle ; les nouvelles tables SQLite sont créées au démarrage.
 
