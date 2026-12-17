@@ -677,6 +677,7 @@ test('partage sur WhatsApp après prévisualisation et gère l’annulation du p
     ctx.broadcast({ type: 'message', message: serializeMessage(db, row) });
     const chat = page.getByRole('log', { name: 'Messages', exact: true });
     const share = chat.getByRole('button', { name: 'Partager le message' });
+    await expect(chat.getByRole('button', { name: 'Copier pour WhatsApp' })).toHaveCount(0);
     await share.click();
     const dialog = page.getByRole('dialog', { name: 'Partager le message' });
     const editor = dialog.getByRole('textbox', { name: 'Texte à partager' });
@@ -698,6 +699,87 @@ test('partage sur WhatsApp après prévisualisation et gère l’annulation du p
     expect(db.getMessageById(row.id)?.content).toBe(content);
     expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  });
+});
+
+test('convertit le Markdown pour WhatsApp et partage exactement le texte relu', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const targets: string[] = [];
+  await page.exposeFunction('captureOpen', (url: string) => { targets.push(url); });
+  await page.addInitScript(() => {
+    let value = '';
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (text: string) => { value = text; }, readText: async () => value,
+    } });
+    const mock = window as unknown as { captureOpen: (url: string) => void };
+    window.open = (url) => { mock.captureOpen(String(url)); return null; };
+  });
+  await withChat(page, 0, async (_base, _user, db, ctx) => {
+    const { serializeMessage } = await import('../../server/dist/app.js');
+    const content = [
+      '### **Suivi du pipeline**',
+      '**Décision** : livrer *vendredi* et ~~lundi~~.',
+      '3. **Vérifier**\n   - Tester `build_prod`\n4. Déployer',
+      '> Première ligne  \n> Deuxième ligne',
+      '- [x] Fait\n- [ ] À valider',
+      '| **Action** | Qui |\n| --- | --- |\n| Relire | Léa |\n| **Tester** | Sam |',
+      '```js\nlet s = "**a_b**";\n\ns += "~";\n```',
+      '[Guide](https://exemple.test/secret) et https://exemple.test/a_b',
+      'Note privée',
+    ].join('\n\n');
+    const formatted = [
+      '*Suivi du pipeline*',
+      '*Décision* : livrer _vendredi_ et ~lundi~.',
+      '3. *Vérifier*\n   - Tester `build_prod`\n4. Déployer',
+      '> Première ligne\n> Deuxième ligne',
+      '- ☑ Fait\n- ☐ À valider',
+      '*Action* : Relire\n*Qui* : Léa\n\n*Action* : *Tester*\n*Qui* : Sam',
+      '```let s = "**a_b**";\n\ns += "~";```',
+      'Guide et https://exemple.test/a_b',
+      'Note privée',
+    ].join('\n\n');
+    const row = db.insertMessage(db.getBot().id, content);
+    ctx.broadcast({ type: 'message', message: serializeMessage(db, row) });
+    await page.getByRole('button', { name: 'Copier pour WhatsApp' }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(formatted);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(targets).toEqual([]);
+    await page.getByRole('button', { name: 'Partager le message' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Partager le message' });
+    const editor = dialog.getByRole('textbox', { name: 'Texte à partager' });
+    const format = dialog.getByLabel('Format WhatsApp');
+    await expect(format).toBeChecked();
+    expect(await editor.inputValue()).toBe(formatted);
+    await format.uncheck();
+    expect(await editor.inputValue()).toContain('Action | Qui\nRelire | Léa\nTester | Sam');
+    await expect(dialog.getByRole('button', { name: 'Copier le texte' })).toBeVisible();
+    await format.check();
+    expect(await editor.inputValue()).toBe(formatted);
+    const edited = formatted.replace('Note privée', '*Merci* à tous & à bientôt !');
+    await editor.fill(edited);
+    await expect(format).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Copier pour WhatsApp' }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(edited);
+    expect(targets).toEqual([]);
+    await dialog.getByRole('button', { name: 'WhatsApp', exact: true }).click();
+    await expect.poll(() => targets.length).toBe(1);
+    expect(targets[0]).toBe('https://wa.me/?text=' + encodeURIComponent(edited));
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(db.getMessageById(row.id)?.content).toBe(content);
+  });
+});
+
+test('la copie manuelle pour WhatsApp conserve les marques sans exposer de lien masqué', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+  });
+  await withChat(page, 0, async (_base, _user, db, ctx) => {
+    const { serializeMessage } = await import('../../server/dist/app.js');
+    const row = db.insertMessage(db.getBot().id, '## Projet\n\n**Relire** le [guide](https://exemple.test/secret).');
+    ctx.broadcast({ type: 'message', message: serializeMessage(db, row) });
+    await page.getByRole('button', { name: 'Copier pour WhatsApp' }).click();
+    const manual = page.getByRole('dialog', { name: 'Copier manuellement' });
+    await expect(manual.getByRole('textbox')).toHaveValue('*Projet*\n\n*Relire* le guide.');
   });
 });
 

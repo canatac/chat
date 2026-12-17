@@ -174,7 +174,7 @@ export default function MessageRow({ message, sender, own, groupStart, highlight
   const files = message.files ?? [];
   const attachmentOnly = files.length === 1 && message.content === '📎 ' + files[0].name;
   const hasText = !attachmentOnly && !!message.content.trim();
-  const getContent = () => isBot ? renderedContent(body.current, message.content) : { text: message.content };
+  const getContent = () => isBot ? renderedContent(body.current) : { text: message.content };
   const bubbleColor = own ? chatColors.accentSoft : isBot ? assistantBackground : chatColors.surface;
 
   return (
@@ -251,7 +251,7 @@ export default function MessageRow({ message, sender, own, groupStart, highlight
           )}
         </Box>
         {(hasText || own) && <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, maxWidth: '100%', flexWrap: 'wrap' }}>
-          {hasText && <ContentActions subject="le message" getContent={getContent} />}
+          {hasText && <ContentActions subject="le message" getContent={getContent} markdown={isBot} />}
           {own && <ReceiptStatus receipt={receipt} />}
         </Box>}
       </Box>
