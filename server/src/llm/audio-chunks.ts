@@ -26,7 +26,10 @@ export async function inspectAudio(file: string, signal?: AbortSignal) {
 // Une seule fenêtre PCM réutilisée (moins de 20 Mio), freinée par le consommateur.
 export async function* audioChunks(file: string, seconds: number): AsyncGenerator<Buffer> {
   const decoder = spawn('ffmpeg', ['-nostdin', '-v', 'error', '-xerror', '-threads', '1', ...localMediaArgs,
-    '-i', file, '-map', '0:a:0', '-vn', '-threads', '1', ...pcmArgs, 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    '-i', file, '-map', '0:a:0', '-vn', '-threads', '1', ...pcmArgs, 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  // WebM endommagé : ffmpeg peut signaler une fin prématurée et quitter avec le code 0.
+  let decodeError = false;
+  decoder.stderr.on('data', () => { decodeError = true; });
   const finished = new Promise<boolean>((resolve) => {
     decoder.once('error', () => resolve(false));
     decoder.once('close', (code) => resolve(code === 0));
@@ -49,7 +52,7 @@ export async function* audioChunks(file: string, seconds: number): AsyncGenerato
         }
       }
     }
-    if (!await finished || !used || used % 2 !== 0) {
+    if (!await finished || decodeError || !used || used % 2 !== 0) {
       throw new DocumentError(422, 'Décodage audio interrompu. Aucune transcription partielle publiée. Vérifiez le fichier.');
     }
     yield pcm.subarray(0, used);

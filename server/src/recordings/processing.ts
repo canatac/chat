@@ -31,6 +31,8 @@ export interface TranscriptionStatus {
   total?: number;
   durationSeconds?: number | null;
   transcriptId?: number;
+  otherRecordings?: number;
+  gapSeconds?: number;
   error?: string;
   statusCode?: number;
 }
@@ -170,6 +172,16 @@ export class RecordingProcessor {
     }
     if (!text) throw new HttpError(422, 'Aucune parole détectée. Vérifiez le son de l’enregistrement.');
     if (!db.getFileById(file.id)) throw new HttpError(404, 'L’enregistrement a été supprimé.');
+    if (take) {
+      const end = db.getCallById(take.call_id)?.ended_at;
+      info.otherRecordings = db.callFiles(take.call_id).filter((f) => f.meeting_artifact === 'recording' && f.id !== file.id).length;
+      // L’appel peut continuer après l’arrêt volontaire d’une prise. Un écart
+      // d’horloge ne prouve donc pas à lui seul une perte de paroles.
+      if (end && info.durationSeconds) {
+        const gap = Math.round((end - take.created_at) / 1000 - info.durationSeconds);
+        if (gap >= 30) info.gapSeconds = gap;
+      }
+    }
     const filename = 'transcript-' + randomUUID() + '.txt';
     const target = path.join(uploadsDir, filename);
     config.fileResources!.writeText(target, text);

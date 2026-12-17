@@ -134,6 +134,7 @@ test('la progression suit les secondes traitées, même après un rechargement d
     await page.getByRole('button', { name: 'Fermer l’espace documentaire' }).click();
     await page.getByRole('button', { name: 'Espace documentaire', exact: true }).click();
     await expect(inDrawer).toHaveAttribute('aria-valuenow', '66');
+    await inDrawer.locator('..').screenshot({ path: test.info().outputPath('progression.png') });
     finish();
     await expect(inDrawer).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^Détails de Transcription/ })).toBeVisible();

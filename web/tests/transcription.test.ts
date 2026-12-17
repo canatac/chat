@@ -12,6 +12,7 @@ test('progression pondérée par durée, borne avant publication et durée incon
   assert.equal(transcriptionProgress({ ...six, completed: 6, durationSeconds: 3313 }).percent, 99);
   assert.equal(transcriptionProgress({ ...six, state: 'done' }).percent, 100);
   assert.equal(transcriptionProgress({ ...active, total: 4, completed: 3, source: 'segments' }).percent, 75);
+  assert.match(transcriptionNotice({ ...six, state: 'done', gapSeconds: 127, otherRecordings: 1 }), /2 min 07 s avant.*autres enregistrements/);
   assert.match(transcriptionNotice({ ...active, state: 'done', source: 'existing' }), /Aucun nouvel envoi audio/);
 });
 

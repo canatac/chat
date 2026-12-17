@@ -289,3 +289,20 @@ test('WebM léger sans durée, dernière partie courte, durée STT incomplète e
     assert.throws(() => parseTranscriptionVerboseJson({ text: 'amorce', finish_reason: 'length' }), /tronquée/);
   });
 });
+
+test('une fin WebM prématurée signalée par le décodeur ne crée pas de transcription', { skip: !ffmpegAvailable() }, async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stt-damaged-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'court.webm');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=250', '-t', '75', '-c:a', 'libopus', file]);
+  fs.truncateSync(file, Math.floor(fs.statSync(file).size / 2));
+  let calls = 0;
+  await withMockStt((req, res) => {
+    req.resume(); calls++;
+    res.end('résultat partiel');
+  }, async (base) => {
+    await assert.rejects(transcribeFile(sttCfg(base, { STT_CHUNK_MINUTES: '1' }), file, 'court.webm', 'video/webm'), /Décodage audio interrompu/);
+  });
+  assert.equal(calls, 0);
+});

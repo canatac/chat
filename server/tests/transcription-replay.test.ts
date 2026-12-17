@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createServer } from '../src/app.js';
 import { hashPassword } from '../src/auth.js';
@@ -30,6 +31,9 @@ test('WebM déjà finalisé, TXT supprimé avant et après migration, relecture 
   }
   db.endCall(call.id);
   db.close();
+  const clock = new DatabaseSync(path.join(root, 'chat.db'));
+  clock.prepare('UPDATE calls SET ended_at = (SELECT created_at FROM recordings WHERE id = ?) + 130000 WHERE id = ?').run('prise', call.id);
+  clock.close();
   let requests = 0;
   let failing = false;
   const provider = createProvider(async (req, res) => {
@@ -55,9 +59,10 @@ test('WebM déjà finalisé, TXT supprimé avant et après migration, relecture 
   const url = base + '/files/' + source.id + '/transcribe';
   const request = (opts = {}) => fetch(url, { method: 'POST', headers, body: JSON.stringify(opts) });
   const download = (id: number) => fetch(base + '/files/' + id + '/download', { headers }).then((res) => res.text());
-  type ResponseBody = { job: { source: string; id: string; completed: number; durationSeconds: number }; file: { id: number } };
+  type ResponseBody = { job: { source: string; id: string; completed: number; durationSeconds: number; gapSeconds?: number }; file: { id: number } };
   const first = await (await request()).json() as ResponseBody;
   assert.equal(first.job.source, 'audio');
+  assert.equal(first.job.gapSeconds, 127);
   assert.equal(await download(first.file.id), 'Nouvelle lecture 1 du média.');
   assert.equal((await (await request()).json() as ResponseBody).job.source, 'existing');
   assert.equal(requests, 1);
