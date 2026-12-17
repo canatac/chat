@@ -463,7 +463,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     if (!sttConfigured(config)) return;
     let transcript: FileRow;
     try {
-      transcript = await processor.transcribe(file, file.user_id);
+      transcript = await processor.transcribe(file, file.user_id, 'automatic');
     } catch (error) {
       postBotMessage('Transcription de « ' + file.name + ' » interrompue. ' + processingError(error).message);
       return;
@@ -753,7 +753,8 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     res.json({ unread: db.unreadMentions(userId) });
   });
 
-  const upload = config.fileResources!.upload(uploadsDir, config.MAX_UPLOAD_MB);
+  const audioMaxMb = Math.min(config.MAX_AUDIO_UPLOAD_MB, config.RECORDING_MAX_MB);
+  const upload = config.fileResources!.upload(uploadsDir, config.MAX_UPLOAD_MB, { audioMaxMb, timeoutMs: 300_000 });
 
   function discardUploadedFile(file?: Express.Multer.File): void {
     if (!file) return;
@@ -769,13 +770,13 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   }
 
   async function indexUploadedDocument(file: FileRow): Promise<void> {
-    config.documents!.enqueue(db, file.id);
-    if (isAudioMime(file.mime, file.name)) trackTask(processAudio(file));
+    if (file.document_status === 'media') trackTask(processAudio(file));
+    else config.documents!.enqueue(db, file.id);
   }
 
   app.get('/api/documents/resources', (_req, res) => {
     res.json({
-      limits: { uploadBytes: config.MAX_UPLOAD_MB * MiB, recordingBytes: config.RECORDING_MAX_MB * MiB,
+      limits: { uploadBytes: config.MAX_UPLOAD_MB * MiB, audioUploadBytes: audioMaxMb * MiB, recordingBytes: config.RECORDING_MAX_MB * MiB,
         linkBytes: config.MAX_LINK_FETCH_MB * MiB, storageBytes: config.fileResources!.maxBytes,
         documentBytes: DOCUMENT_LIMITS.fileBytes, pdfPages: DOCUMENT_LIMITS.pdfPages,
         textChars: DOCUMENT_LIMITS.textChars, imagePixels: DOCUMENT_LIMITS.imagePixels },
@@ -1308,16 +1309,22 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     publishUserMessage(publication);
   });
   const recordingSegments = new RecordingSegments(config, db, uploadsDir, async (recording) => {
-    broadcast({ type: 'callTranscript', callId: recording.call_id, recordingId: recording.id, ...recordingSegments.status(recording.id) });
+    const status = recordingSegments.status(recording.id);
+    broadcast({ type: 'callTranscript', callId: recording.call_id, recordingId: recording.id, ...status });
+    const fileId = db.getRecording(recording.id)?.file_id;
+    if (fileId) processor.updateSegments(fileId, status.transcribed);
     trackTask(callAssistant.consider(recording.call_id));
   });
 
   const processor = new RecordingProcessor({
-    db, config, uploadsDir, segments: recordingSegments, progress: postBotMessage,
-    saved: (userId, source, result) => {
+    db, config, uploadsDir, segments: recordingSegments,
+    changed: () => broadcast({ type: 'transcriptionsChanged' }),
+    saved: (userId, source, result, status) => {
+      const proof = !status ? '' : ' · ' + (status.source === 'audio' ? 'Lecture de l’audio' : 'Assemblage des parties')
+        + ' · ' + status.completed + ' partie(s)' + (status.durationSeconds ? ' · ' + Math.round(status.durationSeconds) + ' s' : '');
       logDocEvent(userId, { fileId: result.id, folderId: result.folder_id,
         action: result.meeting_artifact === 'transcript' ? 'file_transcribed' : 'file_derived',
-        detail: '« ' + result.name + ' » produit depuis « ' + source.name + ' »' });
+        detail: '« ' + result.name + ' » produit depuis « ' + source.name + ' »' + proof });
       docsChanged();
     },
   });
@@ -1483,7 +1490,6 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       'recording',
     );
     if (recordingId) db.setRecordingFile(recordingId, fileRow.id);
-    config.documents!.enqueue(db, fileRow.id);
     logDocEvent(req.user?.id ?? -1, { fileId: fileRow.id, folderId: fileRow.folder_id ?? null, action: 'file_created', detail: `enregistrement d'appel « ${displayName} » déposé` });
     docsChanged();
     const message = serializeRoomMessage(db, messageRow);
@@ -1520,6 +1526,34 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     }
   });
 
+  // L’événement WebSocket ne contient aucune donnée du fichier. Les autorisations
+  // sont revérifiées à chaque lecture, y compris après un changement de réunion.
+  app.get('/api/transcriptions', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const jobs = processor.active().flatMap((job) => {
+      const file = db.getFileById(job.sourceId);
+      return file && mayProcess(file, req.user?.id ?? -1) ? [{ ...job, name: file.name }] : [];
+    });
+    res.json({ jobs });
+  });
+
+  const transcribeOptions = z.object({ force: z.boolean().optional(), background: z.boolean().optional() });
+  app.get('/api/files/:id/transcribe/:job', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const source = db.getFileById(Number(req.params.id));
+    if (!source) { res.status(404).json({ error: 'Enregistrement introuvable.' }); return; }
+    if (!mayProcess(source, req.user?.id ?? -1)) {
+      res.status(403).json({ error: 'Cette réunion est réservée aux participants invités.' }); return;
+    }
+    const job = processor.status(source.id, String(req.params.job));
+    if (!job) { res.status(404).json({ error: 'Suivi expiré. Vérifiez les fichiers du salon avant de relancer.' }); return; }
+    if (job.state === 'failed') { res.status(job.statusCode ?? 502).json({ error: job.error }); return; }
+    if (job.state === 'running') { res.status(202).json({ job }); return; }
+    const row = db.getFileById(job.transcriptId!);
+    if (!row) { res.status(404).json({ error: 'La transcription a été supprimée.' }); return; }
+    res.json({ job, file: { ...toPublicFile(row), messageId: row.message_id, user: toPublicUser(db.getUserById(row.user_id)!) } });
+  });
+
   app.post('/api/files/:id/transcribe', async (req, res) => {
     const file = db.getFileById(Number(req.params.id));
     if (!file) { res.status(404).json({ error: 'Fichier introuvable' }); return; }
@@ -1531,8 +1565,16 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       res.status(403).json({ error: 'Cette réunion est réservée aux participants invités.' }); return;
     }
     try {
-      const row = await processor.transcribe(file, userId);
-      res.status(201).json({ file: { ...toPublicFile(row), messageId: row.message_id, user: toPublicUser(db.getUserById(row.user_id)!) } });
+      const body = transcribeOptions.safeParse(req.body ?? {});
+      if (!body.success) throw new HttpError(400, 'Options de transcription invalides.');
+      const task = processor.start(file, userId, body.data.force ? 'fresh' : 'normal');
+      if (body.data.background && task.info.state === 'running') {
+        trackTask(task.result);
+        res.status(202).json({ job: task.info });
+        return;
+      }
+      const row = await task.result;
+      res.status(201).json({ job: task.info, file: { ...toPublicFile(row), messageId: row.message_id, user: toPublicUser(db.getUserById(row.user_id)!) } });
     } catch (err) {
       const error = processingError(err);
       res.status(error.statusCode).json({ error: error.message });

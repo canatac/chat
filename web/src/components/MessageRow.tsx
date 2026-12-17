@@ -10,6 +10,7 @@ import { api, saveFile } from '../api';
 import { chatColors } from '../theme';
 import type { Mention, Message, MessageFile, MessageReceipt, User } from '../types';
 import MarkdownContent from './MarkdownContent';
+import { isAudioFile } from '../transcription';
 import DocumentAnalysis from './DocumentAnalysis';
 import MeetingFileActions from './MeetingFileActions';
 import MiniAppCard from './MiniAppCard';
@@ -88,8 +89,8 @@ function FileDownload({ file, onUseFile }: { file: MessageFile; onUseFile?: Prop
   const [status, setStatus] = useState<'idle' | 'busy' | 'error'>('idle');
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
-  const document = !/^(audio|video)\//.test(file.mime);
-  const kind = file.artifact ?? (file.mime.startsWith('audio/') ? 'recording' : null);
+  const document = !isAudioFile(file) && !/^(audio|video)\//.test(file.mime);
+  const kind = file.artifact ?? (isAudioFile(file) ? 'recording' : null);
 
   const download = async () => {
     if (status === 'busy') return;

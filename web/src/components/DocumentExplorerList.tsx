@@ -17,6 +17,7 @@ import type { ReactNode } from 'react';
 import { formatFileSize } from '../formatFileSize';
 import { chatColors } from '../theme';
 import type { FileFilters, FileItem, FileSort, Folder } from '../types';
+import { isAudioFile } from '../transcription';
 import { documentDropAttributes, documentDropStyle } from '../useDocumentDrag';
 import type useDocumentDrag from '../useDocumentDrag';
 import type { SelectedDocuments } from '../useDocumentSelection';
@@ -110,7 +111,7 @@ function DocumentIcon({ target, grid }: { target: DocumentItem; grid: boolean })
     return <IconTile grid={grid} color={explorerColors.folder} background={explorerColors.folderSoft}><FolderOutlinedIcon /></IconTile>;
   }
   const { mime } = target.item;
-  if (mime.startsWith('audio/')) {
+  if (isAudioFile(target.item)) {
     return <IconTile grid={grid} color="#644690" background="#efeafa"><AudioFileOutlinedIcon /></IconTile>;
   }
   if (mime.startsWith('video/')) {

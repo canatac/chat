@@ -12,6 +12,7 @@ import MiniAppsDialog from './components/MiniAppsDialog';
 import { localDateTime } from './agenda-time';
 import ChatComposer from './components/ChatComposer';
 import ChatHeader, { type ConnectionStatus } from './components/ChatHeader';
+import { TranscriptionProvider } from './components/TranscriptionProgress';
 import DocDrawer from './components/DocDrawer';
 import MeetingDocumentDialog from './components/MeetingDocumentDialog';
 import MessageRow from './components/MessageRow';
@@ -483,6 +484,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
   const canJumpToLatest = (!atEnd || historical) && messages.length > 0;
 
   return (
+    <TranscriptionProvider socket={socket} online={connection === 'online'}>
     <Box sx={{ height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, display: 'flex', flexDirection: 'column', bgcolor: chatColors.background }}>
       <ChatHeader
         roomName={room.name}
@@ -702,5 +704,6 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
         }} />
       {document && <MeetingDocumentDialog key={document.id} file={document} onClose={() => setDocument(undefined)} />}
     </Box>
+    </TranscriptionProvider>
   );
 }

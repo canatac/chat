@@ -9,6 +9,8 @@ import type { PasswordChangeChallenge, TemporaryPassword } from './types';
 import type { CalendarInput, CalendarItem, CalendarDraft } from './types';
 import type { CalendarHistoryPage, CalendarHistoryResult } from './types';
 
+import { transcriptionNotice, type TranscriptionStatus } from './transcription';
+
 interface FileListRequest {
   query: string;
   folderId?: number | null;
@@ -343,8 +345,20 @@ export const api = {
   },
   derive: (fileId: number, kind: 'resume' | 'cr') =>
     req<{ file: FileItem }>(`/api/files/${fileId}/derive`, { method: 'POST', body: JSON.stringify({ kind }) }),
-  transcribe: (fileId: number) =>
-    req<{ file: FileItem }>(`/api/files/${fileId}/transcribe`, { method: 'POST' }),
+  activeTranscriptions: (signal: AbortSignal) =>
+    req<{ jobs: (TranscriptionStatus & { name: string })[] }>('/api/transcriptions', { signal, cache: 'no-store' }),
+  transcribe: async (fileId: number, force = false, onProgress?: (job: TranscriptionStatus) => void) => {
+    const url = '/api/files/' + fileId + '/transcribe';
+    type Result = { file?: FileItem; job?: TranscriptionStatus };
+    let response = await req<Result>(url, { method: 'POST', body: JSON.stringify({ force, background: true }) });
+    while (response.job?.state === 'running') {
+      onProgress?.(response.job);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      response = await req<Result>(url + '/' + response.job.id, { cache: 'no-store' });
+    }
+    if (!response.file) throw new Error('Résultat indisponible. Vérifiez les fichiers du salon.');
+    return { file: response.file, notice: response.job ? transcriptionNotice(response.job) : 'Transcription disponible' };
+  },
   // explorateur de documents
   folders: (signal?: AbortSignal) => req<{ folders: Folder[] }>('/api/folders', { signal }),
   createFolder: (name: string, parentId: number | null) =>
@@ -371,7 +385,7 @@ export const api = {
   deleteFile: (id: number) => req<{ ok: boolean }>(`/api/files/${id}`, { method: 'DELETE' }),
   fileDetail: (id: number) => req<{ file: FileItem; folderPath: Folder[]; history: FileEvent[] }>(`/api/files/${id}`),
   analyzeFile: (id: number) => req<{ file: FileItem }>(`/api/files/${id}/analyze`, { method: 'POST' }),
-  documentResources: () => req<{ usedBytes: number; limits: { uploadBytes: number; storageBytes: number }; queue: { pending: number; concurrency: number } }>('/api/documents/resources'),
+  documentResources: () => req<{ usedBytes: number; limits: { uploadBytes: number; audioUploadBytes: number; storageBytes: number }; queue: { pending: number; concurrency: number } }>('/api/documents/resources'),
   documentService: () => req<DocumentServiceHealth>('/api/documents/service'),
   events: (limit = 100) => req<{ events: FileEvent[] }>(`/api/events?limit=${limit}`),
   rtcConfig: () => req<{ iceServers: RTCIceServer[] }>('/api/rtc-config'),

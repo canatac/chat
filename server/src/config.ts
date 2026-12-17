@@ -26,6 +26,7 @@ const envSchema = z.object({
   LLM_INPUT_PRICE_PER_1M: z.coerce.number().min(0).optional(),
   LLM_OUTPUT_PRICE_PER_1M: z.coerce.number().min(0).optional(),
   MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(500).transform((n) => Math.min(n, 10)).default(10),
+  MAX_AUDIO_UPLOAD_MB: z.coerce.number().int().min(1).max(1024).default(128),
   FILE_STORAGE_MAX_MB: z.coerce.number().int().min(100).max(102400).default(2048),
   FILE_STORAGE_MIN_FREE_MB: z.coerce.number().int().min(0).max(10240).default(512),
   MINIAPP_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),

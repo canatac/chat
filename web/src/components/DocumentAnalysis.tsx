@@ -10,8 +10,8 @@ export default function DocumentAnalysis({ analysis, details = false }: { analys
   useEffect(() => { setHealth(null); setCheckError(null); }, [analysis?.error, analysis?.status]);
   if (!analysis) return null;
   const issue = analysis.issue ?? { category: 'unknown', code: 'unknown', title: 'Échec d’extraction à préciser', message: analysis.error ?? 'Cause non enregistrée.', action: 'Vérifier le service puis relancer l’analyse pour obtenir un diagnostic précis.', retryable: true };
-  const labels = { pending: 'Analyse en attente', processing: 'Extraction en cours', ready: 'Texte disponible', blocked: issue.title };
-  const chip = <Tooltip title={analysis.error ?? (analysis.status === 'ready' ? 'Le texte sera contrôlé par LinGuard avant chaque envoi à l’IA.' : 'Extraction locale du texte et OCR si nécessaire.')}>
+  const labels = { media: 'Audio · transcription', pending: 'Analyse en attente', processing: 'Extraction en cours', ready: 'Texte disponible', blocked: issue.title };
+  const chip = <Tooltip title={analysis.status === 'media' ? 'Utilisez la transcription pour analyser ce média.' : analysis.error ?? (analysis.status === 'ready' ? 'Le texte sera contrôlé par LinGuard avant chaque envoi à l’IA.' : 'Extraction locale du texte et OCR si nécessaire.')}>
     <Chip component="span" size="small" label={labels[analysis.status]} color={analysis.status === 'blocked' ? issue.category === 'service' ? 'error' : 'warning' : 'default'} sx={{ maxWidth: '100%', height: 22, fontSize: '0.68rem', mt: 0.3 }} />
   </Tooltip>;
   if (!details || analysis.status !== 'blocked') return chip;

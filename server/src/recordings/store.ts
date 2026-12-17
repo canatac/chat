@@ -80,6 +80,10 @@ export class RecordingStore {
     this.db.prepare('DELETE FROM recording_segments WHERE recording_id = ?').run(id);
   }
 
+  forgetText(fileId: number): void {
+    this.db.prepare('UPDATE recording_segments SET transcript = NULL, error = NULL WHERE recording_id IN (SELECT id FROM recordings WHERE file_id = ?)').run(fileId);
+  }
+
   removeFile(fileId: number): void {
     this.db.prepare('DELETE FROM recording_segments WHERE recording_id IN (SELECT id FROM recordings WHERE file_id = ?)').run(fileId);
   }

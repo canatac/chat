@@ -1,4 +1,7 @@
-import { execFile, spawnSync } from 'node:child_process';
+import { DocumentError } from '../documents/limits.js';
+import { audioChunks, bytesPerSecond, encodeChunk, inspectAudio } from './audio-chunks.js';
+import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,7 +37,7 @@ export function sttConfigured(cfg: Config): boolean {
 }
 
 export function isAudioMime(mime: string, name: string): boolean {
-  return mime.startsWith('audio/') || /\.(webm|mp3|wav|m4a|ogg|oga|mp4|flac)$/i.test(name);
+  return /^(?:audio\/|video\/webm(?:;|$))/i.test(mime) || /\.(webm|mp3|wav|m4a|ogg|oga|mp4|flac)$/i.test(name);
 }
 
 export function resolveSttBaseUrl(stt: SttConfig): string {
@@ -72,19 +75,23 @@ export interface TranscriptionResult {
 }
 
 export interface SttProgress {
-  phase: 'start' | 'prepare' | 'segment' | 'done';
+  phase: 'start' | 'prepare' | 'processing' | 'segment' | 'done';
   sizeMb?: number;
   segment?: number;
   totalSegments?: number;
+  totalSeconds?: number | null;
   durationSeconds?: number | null;
 }
 
 export type SttProgressCb = (p: SttProgress) => void;
 
 export function parseTranscriptionVerboseJson(json: unknown): TranscriptionResult {
-  const j = json as { text?: string; segments?: unknown[]; duration?: number; usage?: { duration?: number; seconds?: number; input_tokens?: number } };
+  const j = json as { text?: string; finish_reason?: string; status?: string; segments?: unknown[]; duration?: number; usage?: { duration?: number; seconds?: number; input_tokens?: number } };
   if (!j || typeof j.text !== 'string' || (!j.text.trim() && !(Array.isArray(j.segments) && j.segments.length === 0))) {
     throw new Error('Réponse STT invalide (pas de texte)');
+  }
+  if (j.finish_reason === 'length' || j.status === 'incomplete') {
+    throw new DocumentError(502, 'Le service de transcription signale une réponse tronquée. Réduisez STT_CHUNK_MINUTES puis réessayez.');
   }
   const duration = j.duration ?? j.usage?.duration ?? j.usage?.seconds;
   const durationSeconds = typeof duration === 'number' && Number.isFinite(duration) && duration >= 0 ? duration : null;
@@ -97,38 +104,6 @@ export function ffmpegAvailable(): boolean {
   } catch {
     return false;
   }
-}
-
-function runFfmpeg(args: string[], timeoutMs = 900_000): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const bounded = ['-threads', '1', ...args.slice(0, -1), '-threads', '1', '-progress', 'pipe:1', '-nostats', '-fs', String(64 * 1048576), args.at(-1)!];
-    execFile('ffmpeg', bounded, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
-      if (err) { reject(err); return; }
-      try {
-        if (fs.statSync(args.at(-1)!).size >= 64 * 1048576) reject(new Error('Audio temporaire limité à 64 Mio. Réduire la durée du média.'));
-        else {
-          const times = [...String(stdout).matchAll(/^out_time_us=(\d+)$/gm)];
-          resolve(times.length ? Number(times.at(-1)![1]) / 1_000_000 : 0);
-        }
-      } catch (error) { reject(error); }
-    });
-  });
-}
-
-function ffprobeDurationSeconds(filePath: string): Promise<number> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      'ffprobe',
-      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', filePath],
-      { timeout: 60_000 },
-      (err, stdout) => {
-        if (err) return reject(err);
-        const d = Number.parseFloat(String(stdout).trim());
-        if (!Number.isFinite(d) || d <= 0) return reject(new Error('durée audio introuvable (ffprobe)'));
-        resolve(d);
-      },
-    );
-  });
 }
 
 function lastWords(text: string, n = 30): string {
@@ -180,24 +155,20 @@ async function transcribeOneFile(
   return { text: body, durationSeconds: null };
 }
 
-/**
- * Transcrit un fichier audio. Si le fichier dépasse STT_MAX_FILE_MB (limite usuelle des API STT,
- * ~25 Mo), il est d'abord compressé en 16 kHz mono opus 32k via ffmpeg (présent dans l'image Docker) ;
- * s'il reste trop gros (audio très long), il est découpé en segments de STT_CHUNK_MINUTES transcrits
- * un par un et recousus, chaque segment recevant comme `prompt` les derniers mots du précédent.
- * `onProgress` (optionnel) reçoit les jalons start / prepare / segment i/N / done.
- */
+function checkCoverage(result: TranscriptionResult, seconds: number | null, part: number) {
+  // La durée peut être arrondie ou absente. Ne pas accepter une coupure explicitement mesurable.
+  if (seconds !== null && result.durationSeconds !== null && result.durationSeconds + 2 < seconds) {
+    throw new DocumentError(502, 'Transcription incomplète à la partie ' + part + '. Le service indique '
+      + Math.round(result.durationSeconds) + ' s sur ' + Math.round(seconds) + ' s. Aucun texte partiel publié.');
+  }
+}
+
 export async function transcribeFile(
   cfg: Config, filePath: string, filename: string, mime: string, onProgress?: SttProgressCb,
 ): Promise<TranscriptionResult> {
   const limit = Math.max(cfg.RECORDING_MAX_MB, cfg.MAX_LINK_FETCH_MB, cfg.MAX_UPLOAD_MB) * 1048576;
   if (fs.statSync(filePath).size > limit) throw new Error('Média au-delà du plafond configuré.');
-  const task = async () => {
-    const needsTemporaryFile = fs.statSync(filePath).size > Math.min(cfg.STT_MAX_FILE_MB ?? 24, 64) * 1048576;
-    const release = needsTemporaryFile ? cfg.fileResources?.writer(64 * 1048576) : undefined;
-    try { return await transcribeFileBounded(cfg, filePath, filename, mime, onProgress); }
-    finally { release?.(); }
-  };
+  const task = () => transcribeFileBounded(cfg, filePath, filename, mime, onProgress);
   return cfg.mediaTasks ? cfg.mediaTasks.run(task) : task();
 }
 
@@ -211,50 +182,52 @@ async function transcribeFileBounded(
   const stt = toSttConfig(cfg);
   const sizeBytes = fs.statSync(filePath).size;
   const maxBytes = Math.min(cfg.STT_MAX_FILE_MB ?? 24, 64) * 1048576;
-  if (sizeBytes <= maxBytes) {
-    onProgress?.({ phase: 'start', sizeMb: sizeBytes / 1048576 });
+  const chunkSec = Math.min(600, (cfg.STT_CHUNK_MINUTES ?? 10) * 60, Math.floor(maxBytes / 5000));
+  const prepare = () => onProgress?.({ phase: 'prepare', sizeMb: sizeBytes / 1048576 });
+  if (sizeBytes > maxBytes) prepare();
+  const duration = await inspectAudio(filePath).catch((err) => {
+    if (err instanceof DocumentError) throw err;
+    // Petit format accepté directement par le fournisseur mais inconnu du ffprobe local.
+    return undefined;
+  });
+  // Un WebM sans durée doit aussi être lu jusqu’à EOF. Les prises déjà fractionnées
+  // et les messages vocaux courts conservent leur envoi direct, sans réencodage.
+  if (sizeBytes <= maxBytes && (duration === undefined || (duration !== null && duration <= chunkSec + 1))) {
+    onProgress?.({ phase: 'start', sizeMb: sizeBytes / 1048576, totalSegments: 1, totalSeconds: duration });
     const r = await transcribeOneFile(cfg, stt, filePath, filename, mime, null);
+    checkCoverage(r, duration ?? null, 1);
+    r.durationSeconds ??= duration ?? null;
     onProgress?.({ phase: 'done', durationSeconds: r.durationSeconds });
     return r;
   }
-  if (!ffmpegAvailable()) {
-    throw new Error(
-      `Fichier trop gros pour le STT (${(sizeBytes / 1048576).toFixed(1)} Mo > ${cfg.STT_MAX_FILE_MB ?? 24} Mo) et ffmpeg indisponible pour le découper`,
-    );
-  }
-  // Un seul segment temporaire à la fois ; aucun réencodage intégral préalable.
-  // Les WebM MediaRecorder peuvent ne pas annoncer de durée : la progression
-  // ffmpeg permet alors de détecter le dernier segment sans tronquer l'audio.
-  let duration: number | null = null;
-  try { duration = await ffprobeDurationSeconds(filePath); } catch { /* WebM sans durée */ }
-  const chunkSec = Math.max(30, Math.min((cfg.STT_CHUNK_MINUTES ?? 10) * 60, Math.floor(maxBytes / 5000)));
-  const totalSegments = duration ? Math.ceil(duration / chunkSec) : undefined;
+  if (!ffmpegAvailable()) throw new Error('Fichier trop gros ou sans durée et ffmpeg indisponible pour le découper.');
+  if (sizeBytes <= maxBytes) prepare();
+  const estimate = duration ? Math.max(1, Math.ceil((duration - 1) / chunkSec)) : undefined;
+  onProgress?.({ phase: 'processing', totalSegments: estimate, totalSeconds: duration });
   const parts: string[] = [];
-  let totalDuration = 0;
+  let seconds = 0;
   let prompt: string | null = null;
-  onProgress?.({ phase: 'prepare', sizeMb: sizeBytes / 1048576 });
-  for (let i = 0; totalSegments === undefined || i < totalSegments; i++) {
-    const tempRoot = cfg.fileResources?.root ?? os.tmpdir();
-    const seg = path.join(tempRoot, `stt-seg-${Date.now()}-${Math.random().toString(36).slice(2)}.webm`);
-    try {
-      const encodedSeconds = await runFfmpeg(['-v', 'error', '-y', '-ss', String(i * chunkSec), '-i', filePath,
-        '-t', String(chunkSec), '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '32k', '-vbr', 'off', seg]);
-      if (encodedSeconds <= 0) {
-        if (!parts.length) throw new Error('Aucun audio exploitable dans le média.');
-        break;
-      }
-      if (fs.statSync(seg).size > maxBytes) throw new Error('Segment STT trop volumineux ; réduire STT_CHUNK_MINUTES.');
-      const result = await transcribeOneFile(cfg, stt, seg, `segment-${i + 1}.webm`, 'audio/webm', prompt);
-      parts.push(result.text.trim());
-      totalDuration += result.durationSeconds ?? encodedSeconds;
-      prompt = result.text.trim() ? lastWords(result.text, 30) : null;
-      onProgress?.({ phase: 'segment', segment: i + 1, totalSegments });
-      if (totalSegments === undefined && encodedSeconds < chunkSec - 1) break;
-    } finally { fs.rmSync(seg, { force: true }); }
+  let hasSpeech = false;
+  const release = cfg.fileResources?.writer(Math.min(maxBytes, (chunkSec + 1) * 5000));
+  const seg = path.join(cfg.fileResources?.root ?? os.tmpdir(), 'stt-seg-' + randomUUID() + '.webm');
+  try {
+    for await (const pcm of audioChunks(filePath, chunkSec)) {
+      const n = parts.length + 1;
+      await encodeChunk(pcm, seg, maxBytes);
+      const result = await transcribeOneFile(cfg, stt, seg, 'segment-' + n + '.webm', 'audio/webm', prompt);
+      const length = pcm.length / bytesPerSecond;
+      checkCoverage(result, length, n);
+      seconds += length;
+      hasSpeech ||= Boolean(result.text);
+      parts.push(result.text || '[Partie ' + n + ' sans parole reconnue]');
+      prompt = result.text ? lastWords(result.text) : null;
+      onProgress?.({ phase: 'segment', segment: n, totalSegments: estimate && n <= estimate ? estimate : undefined, durationSeconds: seconds });
+    }
+  } finally {
+    fs.rmSync(seg, { force: true });
+    release?.();
   }
-  const text = parts.filter(Boolean).join('\n\n').trim();
-  if (!text) throw new Error('Réponse STT invalide (pas de texte)');
-  const result = { text, durationSeconds: totalDuration || duration };
-  onProgress?.({ phase: 'done', durationSeconds: result.durationSeconds });
-  return result;
+  if (!hasSpeech) throw new DocumentError(422, 'Aucune parole reconnue. Vérifiez le son du média.');
+  onProgress?.({ phase: 'done', segment: parts.length, totalSegments: parts.length, durationSeconds: seconds });
+  return { text: parts.join('\n\n'), durationSeconds: seconds };
 }

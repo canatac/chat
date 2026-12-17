@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import multer from 'multer';
+import { inspectAudio } from '../llm/audio-chunks.js';
+import { isAudioMime } from '../llm/stt.js';
 import type { RequestHandler } from 'express';
 import { DocumentError, MiB } from './limits.js';
 
@@ -48,8 +50,8 @@ export class FileResources {
     finally { if (fd !== undefined) fs.closeSync(fd); release(); }
   }
 
-  upload(directory: string, maxMb: number, options: { timeoutMs?: number } = {}): RequestHandler {
-    const maxBytes = maxMb * MiB;
+  upload(directory: string, maxMb: number, options: { timeoutMs?: number; audioMaxMb?: number } = {}): RequestHandler {
+    const maxBytes = Math.max(maxMb, options.audioMaxMb ?? 0) * MiB;
     const timeoutMs = options.timeoutMs ?? 60_000;
     const timeoutMessage = `Délai de dépôt de ${Math.ceil(timeoutMs / 60_000)} minute(s) dépassé. Réessayer l’envoi.`;
     const signals = new WeakMap<object, AbortSignal>();
@@ -57,25 +59,35 @@ export class FileResources {
       _handleFile: (req, file, cb) => {
         const filename = `${Date.now()}-${randomUUID()}-${file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80)}`;
         const target = path.join(directory, filename);
+        const media = options.audioMaxMb !== undefined && isAudioMime(file.mimetype, file.originalname);
+        const limit = media ? options.audioMaxMb! : maxMb;
         let size = 0;
         const counter = new Transform({ transform(chunk: Buffer, _encoding, callback) {
           size += chunk.length;
-          callback(size > maxBytes ? new DocumentError(413, `Fichier limité à ${maxMb} Mio.`) : null, chunk);
+          callback(size > limit * MiB ? new DocumentError(413, `Fichier limité à ${limit} Mio.`) : null, chunk);
         } });
         const signal = signals.get(req)!;
-        void pipeline(file.stream, counter, fs.createWriteStream(target, { flags: 'wx' }), { signal }).then(() => {
+        void pipeline(file.stream, counter, fs.createWriteStream(target, { flags: 'wx' }), { signal }).then(async () => {
+          // Un nom .webm ou un type MIME déclaré ne suffisent pas à dépasser le plafond documentaire.
+          if (media && size > maxMb * MiB) {
+            await inspectAudio(target, signal).catch(() => {
+              throw new DocumentError(415, 'Aucune piste audio lisible. Vérifiez le média.');
+            });
+          }
+          if (signal.aborted) throw new DocumentError(408, timeoutMessage);
           cb(null, { path: target, destination: directory, filename, size });
-        }, (error) => {
+        }).catch((error) => {
           fs.rmSync(target, { force: true });
           cb(signal.aborted ? new DocumentError(408, timeoutMessage) : error);
         });
       },
       _removeFile: (_req, file, cb) => { fs.rm(file.path, { force: true }, cb); },
     };
-    const parse = multer({ storage, limits: { fileSize: maxBytes, files: 1, fields: 12, parts: 14, fieldSize: 16 * 1024, fieldNameSize: 100 } }).single('file');
+    const parse = multer({ storage, limits: { fileSize: maxBytes + 1, files: 1, fields: 12, parts: 14, fieldSize: 16 * 1024, fieldNameSize: 100 } }).single('file');
     return (req, res, next) => {
       let release: () => void;
-      try { release = this.writer(maxBytes); } catch (error) {
+      const length = Number(req.headers['content-length']);
+      try { release = this.writer(Number.isSafeInteger(length) && length > 0 ? Math.min(length, maxBytes) : maxBytes); } catch (error) {
         if (error instanceof DocumentError && error.statusCode === 429) res.setHeader('Retry-After', '5');
         res.status(error instanceof DocumentError ? error.statusCode : 500).json({ error: error instanceof Error ? error.message : 'Dépôt impossible.' });
         return;
@@ -99,7 +111,7 @@ export class FileResources {
         const status = error instanceof DocumentError ? error.statusCode : error instanceof multer.MulterError ? 413 : 500;
         if (status === 429) res.setHeader('Retry-After', '5');
         const message = error instanceof DocumentError ? error.message : error instanceof multer.MulterError
-          ? error.code === 'LIMIT_FILE_SIZE' ? `Fichier limité à ${maxMb} Mio.`
+          ? error.code === 'LIMIT_FILE_SIZE' ? `Fichier limité à ${maxBytes / MiB} Mio.`
             : error.code === 'LIMIT_FIELD_VALUE' ? 'Un champ textuel dépasse 16 Kio. Réduire ce champ.'
               : 'Déposer un seul fichier par envoi avec 12 champs maximum.' : 'Impossible d’enregistrer le fichier.';
         res.status(status).json({ error: message });

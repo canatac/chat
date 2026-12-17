@@ -261,3 +261,48 @@ test('STT tolère le texte malgré verbose_json, réessaie un format refusé et 
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+test('WebM léger sans durée, dernière partie courte, durée STT incomplète et nettoyage', { skip: !ffmpegAvailable() }, async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  const { FileResources } = await import('../src/documents/resources.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stt-stream-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'firefox.webm');
+  const data = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=250', '-t', '123.5',
+    '-c:a', 'libopus', '-b:a', '24k', '-f', 'webm', 'pipe:1']);
+  fs.writeFileSync(file, data);
+  let interrupted = false;
+  await withMockStt((req, res, calls) => {
+    req.resume();
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify(interrupted ? { text: 'début', duration: 7 } : { text: 'extrait ' + calls.n }));
+  }, async (base) => {
+    const cfg = sttCfg(base, { STT_CHUNK_MINUTES: '1' });
+    cfg.fileResources = new FileResources(dir, 5 * 1048576, 0);
+    const run = () => transcribeFile(cfg, file, 'firefox.webm', 'video/webm');
+    const result = await run();
+    assert.match(result.text, /extrait 1[\s\S]+extrait 2[\s\S]+extrait 3$/);
+    assert.ok(Math.abs(result.durationSeconds! - 123.5) < 0.02);
+    interrupted = true;
+    await assert.rejects(run, /incomplète.*partie 1/);
+    assert.deepEqual(fs.readdirSync(dir), ['firefox.webm']);
+    assert.throws(() => parseTranscriptionVerboseJson({ text: 'amorce', finish_reason: 'length' }), /tronquée/);
+  });
+});
+
+test('une fin WebM prématurée signalée par le décodeur ne crée pas de transcription', { skip: !ffmpegAvailable() }, async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stt-damaged-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'court.webm');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=250', '-t', '75', '-c:a', 'libopus', file]);
+  fs.truncateSync(file, Math.floor(fs.statSync(file).size / 2));
+  let calls = 0;
+  await withMockStt((req, res) => {
+    req.resume(); calls++;
+    res.end('résultat partiel');
+  }, async (base) => {
+    await assert.rejects(transcribeFile(sttCfg(base, { STT_CHUNK_MINUTES: '1' }), file, 'court.webm', 'video/webm'), /Décodage audio interrompu/);
+  });
+  assert.equal(calls, 0);
+});
