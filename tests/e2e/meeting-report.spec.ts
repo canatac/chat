@@ -144,3 +144,105 @@ test('la progression suit les secondes traitées, même après un rechargement d
     await ctx.close(); provider.close(); fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('un CR daté dans le salon réutilise la bonne STT et reste lisible par les seuls invités', async ({ page, browser }) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { createServer } = await import('../../server/dist/app.js');
+  const { loadConfig } = await import('../../server/dist/config.js');
+  const { DB } = await import('../../server/dist/db.js');
+  const { hashPassword } = await import('../../server/dist/auth.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-dated-report-'));
+  const password = 'password1234';
+  const db = new DB(root);
+  const user = db.createUser('Anne', hashPassword(password));
+  const other = db.createUser('Martin', hashPassword(password));
+  const started = Date.parse('2026-12-16T13:05:00Z');
+  const meeting = db.agenda.create(user.id, { title: 'Revue du projet', agenda: 'Décisions', startsAt: started,
+    durationMinutes: 45, timeZone: 'Europe/Paris', participantIds: [] });
+  db.agenda.removeAttendee(meeting.id, other.id);
+  const call = db.startCall(user.id, 'Revue du projet', meeting.id);
+  const audio = db.insertFile(user.id, null, 'appel.webm', 'audio/webm', 10, 'appel.webm', call.id, null, 'recording');
+  fs.mkdirSync(path.join(root, 'uploads'), { recursive: true });
+  function transcript(callId: number, version: string, recording?: number) {
+    const text = 'Point de suivi de cette semaine. La date de lancement sera fixée à la fin de la réunion. Dernière décision de la réunion. ' + version;
+    const filename = version + '.txt';
+    fs.writeFileSync(path.join(root, 'uploads', filename), text);
+    return db.insertFile(db.getBot().id, null, filename, 'text/plain', Buffer.byteLength(text), filename, callId, null, 'transcript', recording);
+  }
+  transcript(call.id, 'version-obsolete', audio.id);
+  db.endCall(call.id);
+  const later = db.startCall(user.id, 'Autre appel');
+  transcript(later.id, 'autre-reunion');
+  db.endCall(later.id);
+  const latest = transcript(call.id, 'pipeline-valide', audio.id);
+  db.close();
+  const sql = new DatabaseSync(path.join(root, 'chat.db'));
+  const update = sql.prepare('UPDATE calls SET started_at = ?, ended_at = ? WHERE id = ?');
+  update.run(started, started + 2_700_000, call.id);
+  update.run(started + 86_400_000, started + 87_000_000, later.id);
+  sql.prepare('UPDATE files SET created_at = ? WHERE id = ?').run(started + 90_000_000, latest.id);
+  sql.close();
+  let stt = 0;
+  const prompts: string[] = [];
+  const report = '# Revue du projet\n\n' + 'Note validée. '.repeat(350) + '\n\nLa livraison du pipeline est validée.';
+  const provider = createProvider(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    res.setHeader('content-type', 'application/json');
+    if (req.url?.includes('transcriptions')) { stt++; res.statusCode = 500; res.end('{}'); return; }
+    prompts.push(JSON.parse(body).messages[0].content);
+    res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: report } }] }));
+  });
+  await new Promise<void>((done) => provider.listen(0, '127.0.0.1', done));
+  const url = 'http://127.0.0.1:' + (provider.address() as AddressInfo).port;
+  const ctx = createServer(loadConfig({ JWT_SECRET: 'mock-e2e-report-token', ADMIN_NAMES: 'Anne', FILE_STORAGE_MIN_FREE_MB: '0',
+    LLM_BASE_URL: url, LLM_MODEL: 'mock', STT_BASE_URL: url, AGENDA_TIME_ZONE: 'Europe/Paris' }), root, () => ({
+    health: async () => ({ status: 'ok', agent: 'linguard', version: 'test', api: 'v1' }),
+    analyze: async (texts: string[]) => ({ texts: texts.map(() => []), model_errors: [] }),
+  }));
+  const observer = await browser.newPage();
+  try {
+    await new Promise<void>((done) => ctx.server.listen(0, '127.0.0.1', done));
+    const base = 'http://127.0.0.1:' + (ctx.server.address() as AddressInfo).port;
+    async function enter(tab: typeof page, name: string) {
+      const login = await tab.request.post(base + '/api/auth/login', { data: { name, password } });
+      const { token } = await login.json();
+      await tab.addInitScript((value) => localStorage.setItem('chat.token', value), token);
+      await tab.goto(base);
+      await expect(tab.getByRole('status').getByText('Connecté', { exact: true })).toBeVisible();
+      return { Authorization: 'Bearer ' + token };
+    }
+    const auth = await enter(page, 'Anne');
+    const headers = await enter(observer, 'Martin');
+    const editor = page.getByRole('textbox', { name: 'Écrire un message' });
+    await editor.fill("**@assistant** Fais le compte-rendu du call d'hier 16/12/2026, rien d'autre");
+    await page.getByRole('button', { name: 'Envoyer', exact: true }).click();
+    const lastLine = 'La livraison du pipeline est validée.';
+    await expect(page.getByRole('log').getByText(lastLine, { exact: true })).toBeVisible();
+    await expect(observer.getByRole('log').getByText('Document réservé aux participants de la réunion.')).toBeVisible();
+    await expect(observer.getByText(lastLine)).toHaveCount(0);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('pipeline-valide');
+    expect(prompts[0]).toContain('2026-12-16T14:05');
+    expect(prompts[0]).not.toMatch(/version-obsolete|autre-reunion/);
+    const history = await (await page.request.get(base + '/api/messages', { headers: auth })).json();
+    const bot = history.messages.at(-1);
+    expect(bot.content).toBe(report);
+    expect(bot.files[0]).toMatchObject({ artifact: 'report', callId: call.id, sourceFileId: latest.id });
+    await page.reload();
+    await expect(page.getByRole('log').getByText(lastLine, { exact: true })).toBeVisible();
+    for (const route of ['/messages', '/messages/around/' + bot.id]) {
+      const hidden = await observer.request.get(base + '/api' + route, { headers });
+      expect(await hidden.text()).not.toContain(lastLine);
+    }
+    for (const id of [bot.files[0].id, latest.id]) {
+      expect((await observer.request.get(base + '/api/files/' + id + '/download', { headers })).status()).toBe(403);
+    }
+    await observer.request.post(base + '/api/messages', { headers, data: { content: '@assistant CR du call du 16/12/2026' } });
+    await expect(observer.getByRole('log').getByText(/Aucun appel accessible dans ce salon/)).toBeVisible();
+    expect(prompts).toHaveLength(1);
+    expect(stt).toBe(0);
+  } finally {
+    await observer.close(); await ctx.close(); provider.close(); fs.rmSync(root, { recursive: true, force: true });
+  }
+});
