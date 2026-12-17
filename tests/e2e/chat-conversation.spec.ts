@@ -171,8 +171,8 @@ test('garde le brouillon après un échec et attend la confirmation avant de pub
     await expect(editor).toBeEmpty();
 
     await page.getByRole('button', { name: 'Commandes de l’assistant' }).click();
-    await page.getByRole('menuitem', { name: /\/ask/ }).click();
-    await expect(editor).toHaveValue('/ask ');
+    await page.getByRole('menuitem', { name: /@assistant/ }).click();
+    await expect(editor).toHaveValue('@assistant ');
     await expect(editor).toBeFocused();
     await editor.fill('Notes de la réunion');
     await editor.press('Shift+Enter');
@@ -180,7 +180,7 @@ test('garde le brouillon après un échec et attend la confirmation avant de pub
     await expect(editor).toHaveValue('Notes de la réunion\nÀ relire demain.');
 
     const initialFile = Buffer.from('Exemple de document partagé.');
-    await page.locator('input[aria-label="Fichier à joindre"]').setInputFiles({
+    await page.getByRole('form', { name: 'Rédaction du message' }).locator('input[aria-label="Fichier à joindre"]').setInputFiles({
       name: longFileName, mimeType: 'text/plain', buffer: initialFile,
     });
     const composer = page.getByRole('form', { name: 'Rédaction du message' });
@@ -219,23 +219,24 @@ for (const width of [320, 1440]) {
       const composer = page.getByRole('form', { name: 'Rédaction du message' });
       const editor = page.getByRole('textbox', { name: 'Écrire un message' });
       const name = 'Rapport de projet.txt';
-      await page.locator('input[aria-label="Fichier à joindre"]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('Budget du projet et conclusion.') });
+      await page.getByRole('form', { name: 'Rédaction du message' }).locator('input[aria-label="Fichier à joindre"]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('Budget du projet et conclusion.') });
       const commands = page.getByRole('button', { name: 'Commandes de l’assistant' });
       await expect(commands).toBeEnabled();
       await commands.click();
-      await expect(page.getByRole('menuitem', { name: /\/ask/ })).toBeEnabled();
-      await expect(page.getByRole('menuitem', { name: /\/lien/ })).toBeDisabled();
-      await page.getByRole('menuitem', { name: /\/resume/ }).click();
-      await expect(editor).toHaveValue('/resume ');
+      await expect(page.getByRole('menuitem', { name: /@assistant/ })).toBeEnabled();
+      await expect(page.getByRole('menuitem', { name: /^\/(ask|lien|resume)/ })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await composer.getByRole('button', { name: 'Résumer le fichier' }).click();
+      await expect(editor).toHaveValue('@assistant Résume ce document. ');
       await expect(composer).toContainText('Résumer le document joint');
       await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
       const timeline = page.getByRole('log', { name: 'Messages', exact: true });
       await expect(timeline.getByRole('button', { name: 'Télécharger ' + name, exact: true })).toHaveCount(1);
       await expect(timeline.getByText(/LLM non configuré côté serveur/)).toHaveCount(1);
       await timeline.getByRole('button', { name: 'Analyser ' + name, exact: true }).click();
-      await expect(editor).toHaveValue('/ask ');
+      await expect(editor).toHaveValue('@assistant ');
       await expect(composer.getByText(name, { exact: true })).toBeVisible();
-      await editor.fill('/ask Quel est le budget ?');
+      await editor.fill('@assistant Quel est le budget ?');
       await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
       await expect.poll(() => references.length).toBe(1);
       expect(references[0]).toHaveLength(1);
@@ -252,13 +253,13 @@ for (const width of [320, 1440]) {
       const { serializeMessage, toPublicFile } = await import('../../server/dist/app.js');
       const { documentIssue } = await import('../../server/dist/documents/issues.js');
       const user = db.getUserByName('Camille')!;
-      const row = db.insertMessage(user.id, '/resume de quoi parle ce document ?');
+      const row = db.insertMessage(user.id, '@assistant Résume ce document. De quoi parle ce document ?');
       const file = db.insertFile(user.id, row.id, 'MaelGard_Lancement 20261031.pdf', 'application/pdf', 1000, 'diagnostic.pdf');
       const issue = documentIssue('service-unreachable', 'Connexion refusée par le service documentaire.', { networkCode: 'ECONNREFUSED' });
       db.setDocumentStatus(file.id, 'blocked', issue.message, issue);
       await page.route('**/api/documents/service', (route) => route.fulfill({ json: { available: false, version: null, checkedAt: new Date().toISOString(), issue } }));
       ctx.broadcast({ type: 'message', message: serializeMessage(db, row) });
-      const bubble = page.locator(`[data-message-id="${row.id}"]`);
+      const bubble = page.getByRole('log', { name: 'Messages', exact: true }).locator(`[data-message-id="${row.id}"]`);
       await expect(bubble.getByText('Service documentaire injoignable', { exact: true })).toBeVisible();
       await expect(bubble.getByText('Connexion refusée par le service documentaire.', { exact: true })).toBeVisible();
       await expect(bubble).toContainText('Action : Vérifier le service documentaire');
@@ -362,7 +363,7 @@ test('sur mobile, synchronise le titre, la réception, la lecture et la saisie e
       const foreground = await receiver.newPage();
       await foreground.goto(base);
       await foreground.bringToFront();
-      const first = foreground.getByText('Premier message à lire', { exact: true });
+      const first = foreground.getByRole('log', { name: 'Messages', exact: true }).getByText('Premier message à lire', { exact: true });
       await expect(first).toHaveCount(0);
       await foreground.getByRole('button', { name: '2 nouveaux messages', exact: true }).tap();
       await expect(first).toBeInViewport();
@@ -390,17 +391,19 @@ test('affiche l’activité pendant la réponse de l’assistant de l’agenda',
       await pending;
       await route.fulfill({ status: 503, json: { error: 'Indisponibilité simulée' } });
     });
-    const editor = page.getByRole('textbox', { name: 'Écrire un message' });
-    await editor.fill('/agenda Combien d’appels prévus ?');
-    await editor.press('Enter');
-    const status = page.getByRole('status', { name: 'Activité de la conversation' });
+    await page.getByRole('button', { name: 'Agenda', exact: true }).click();
+    const agenda = page.getByRole('dialog', { name: 'Agenda du salon' });
+    await agenda.getByRole('button', { name: 'Assistant', exact: true }).click();
+    await agenda.getByRole('textbox', { name: 'Demande à l’assistant' }).fill('Combien d’appels prévus ?');
+    await agenda.getByRole('button', { name: 'Envoyer', exact: true }).click();
+    const status = agenda.getByRole('progressbar', { name: 'Interprétation de la demande' });
     try {
-      await expect(status).toHaveText('L’assistant consulte l’agenda');
+      await expect(status).toBeVisible();
     } finally {
       release();
     }
-    await expect(status).toBeEmpty();
-    await expect(page.getByRole('alert')).toContainText('Impossible d’interroger l’agenda.');
+    await expect(status).toHaveCount(0);
+    await expect(agenda.getByRole('alert')).toContainText('Indisponibilité simulée');
   });
 });
 
@@ -518,7 +521,7 @@ test('au toucher, suggère les alias puis retrouve un ancien message depuis une 
       await menu.getByRole('option', { name: '@Noémie' }).tap();
       await expect(editor).toHaveValue('Bonjour @Noémie ');
       await editor.pressSequentially('voici le document.');
-      await page.locator('input[aria-label="Fichier à joindre"]').setInputFiles({ name: 'Notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Document de test') });
+      await page.getByRole('form', { name: 'Rédaction du message' }).locator('input[aria-label="Fichier à joindre"]').setInputFiles({ name: 'Notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Document de test') });
       await page.getByRole('button', { name: 'Envoyer', exact: true }).tap();
       const timeline = page.getByRole('log', { name: 'Messages', exact: true });
       await expect(timeline.locator('[data-mention="person"]')).toHaveText('@Noémie');
@@ -602,7 +605,7 @@ test('propose les mentions au clavier et transmet une alerte système après aut
     const url = new URL(page.url());
     url.searchParams.set('notification', String(delivered.notificationId));
     await page.goto(url.toString());
-    const target = page.locator(`[data-message-id="${message.id}"] [data-mention="person"]`);
+    const target = page.getByRole('log', { name: 'Messages', exact: true }).locator(`[data-message-id="${message.id}"] [data-mention="person"]`);
     await expect(target).toHaveText('@Camille');
     await expect(bell).toHaveAccessibleName('Notifications');
     await expect(page).not.toHaveURL(/notification=/);
