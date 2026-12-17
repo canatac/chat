@@ -68,7 +68,7 @@ for (const width of [320, 1440]) {
       ].join('\n\n');
       const row = db.insertMessage(db.getBot().id, content);
       ctx.broadcast({ type: 'message', message: serializeMessage(db, row) });
-      const bubble = page.locator(`[data-message-id="${row.id}"]`);
+      const bubble = page.getByRole('log', { name: 'Messages', exact: true }).locator(`[data-message-id="${row.id}"]`);
 
       for (const fromHistory of [false, true]) {
         if (fromHistory) await page.reload();
@@ -133,7 +133,7 @@ test('neutralise le HTML et les liens dangereux sans charger les images distante
     ].join('\n\n');
     const row = db.insertMessage(db.getBot().id, content);
     await page.reload();
-    const bubble = page.locator(`[data-message-id="${row.id}"]`);
+    const bubble = page.getByRole('log', { name: 'Messages', exact: true }).locator(`[data-message-id="${row.id}"]`);
     await expect(bubble.getByText('Lien script', { exact: true })).toBeVisible();
     await expect(bubble.getByText('Lien data', { exact: true })).toBeVisible();
     await expect(bubble.getByText('Lien avec identifiants', { exact: true })).toBeVisible();

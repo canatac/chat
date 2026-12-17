@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import fs from 'node:fs';
 import { createServer as createProvider } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -184,7 +184,12 @@ test('un CR daté dans le salon réutilise la bonne STT et reste lisible par les
   sql.close();
   let stt = 0;
   const prompts: string[] = [];
-  const report = '# Revue du projet\n\n' + 'Note validée. '.repeat(350) + '\n\nLa livraison du pipeline est validée.';
+  // Certains modèles enveloppent le Markdown complet dans un bloc de code.
+  const report = [
+    '```markdown', '# Revue du projet', '**Décisions**', '- Accepter la livraison',
+    '| Action | Responsable |\n| --- | --- |\n| Tester | Anne |',
+    'Note validée. '.repeat(350), 'La livraison du pipeline est validée.', '```',
+  ].join('\n\n');
   const provider = createProvider(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -218,7 +223,16 @@ test('un CR daté dans le salon réutilise la bonne STT et reste lisible par les
     await editor.fill("**@assistant** Fais le compte-rendu du call d'hier 16/12/2026, rien d'autre");
     await page.getByRole('button', { name: 'Envoyer', exact: true }).click();
     const lastLine = 'La livraison du pipeline est validée.';
-    await expect(page.getByRole('log').getByText(lastLine, { exact: true })).toBeVisible();
+    const checkReport = async (container: Locator) => {
+      await expect(container.getByRole('heading', { name: 'Revue du projet', level: 1 })).toBeVisible();
+      await expect(container.locator('strong').getByText('Décisions', { exact: true })).toBeVisible();
+      await expect(container.getByRole('listitem').filter({ hasText: 'Accepter la livraison' })).toBeVisible();
+      await expect(container.getByRole('cell', { name: 'Tester' })).toBeVisible();
+      await expect(container.getByText(lastLine, { exact: true })).toBeVisible();
+      await expect(container.locator('pre')).toHaveCount(0);
+    };
+    const chat = page.getByRole('log', { name: 'Messages', exact: true });
+    await checkReport(chat);
     await expect(observer.getByRole('log').getByText('Document réservé aux participants de la réunion.')).toBeVisible();
     await expect(observer.getByText(lastLine)).toHaveCount(0);
     expect(prompts).toHaveLength(1);
@@ -230,7 +244,11 @@ test('un CR daté dans le salon réutilise la bonne STT et reste lisible par les
     expect(bot.content).toBe(report);
     expect(bot.files[0]).toMatchObject({ artifact: 'report', callId: call.id, sourceFileId: latest.id });
     await page.reload();
-    await expect(page.getByRole('log').getByText(lastLine, { exact: true })).toBeVisible();
+    await checkReport(chat);
+    await chat.getByRole('button', { name: 'Lire le compte rendu', exact: true }).click();
+    const reader = page.getByRole('dialog', { name: 'Compte rendu' });
+    await checkReport(reader);
+    await reader.getByRole('button', { name: 'Fermer' }).click();
     for (const route of ['/messages', '/messages/around/' + bot.id]) {
       const hidden = await observer.request.get(base + '/api' + route, { headers });
       expect(await hidden.text()).not.toContain(lastLine);
