@@ -303,6 +303,7 @@ export class DB {
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_files_folder ON files(folder_id)');
     this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_calls_started_at ON calls(started_at, id);
       CREATE INDEX IF NOT EXISTS idx_files_source ON files(source_file_id);
       CREATE INDEX IF NOT EXISTS idx_files_document_status ON files(document_status, id);
       CREATE TABLE IF NOT EXISTS document_text (
@@ -600,6 +601,11 @@ export class DB {
 
   getRecordingByFile(id: number): RecordingRow | undefined {
     return this.db.prepare('SELECT * FROM recordings WHERE file_id = ?').get(id) as unknown as RecordingRow | undefined;
+  }
+
+  callsBetween(from: number, until: number): CallRow[] {
+    return this.db.prepare('SELECT * FROM calls WHERE started_at >= ? AND started_at < ? ORDER BY started_at, id')
+      .all(from, until) as unknown as CallRow[];
   }
 
   lastCall(): CallRow | undefined {

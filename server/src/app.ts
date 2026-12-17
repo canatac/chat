@@ -13,7 +13,7 @@ import type { Config } from './config.js';
 import { DB, type CallRow, type FileEventListRow, type FileListRow, type FileRow, type FolderRow, type MentionNotificationRow, type MessageRow, type UserRow } from './db.js';
 import { MoveConflicts, moveDecision, planDocumentMove } from './document-moves.js';
 import { HttpError } from './llm/derive.js';
-import { callRequest, callSource, canTranscribe } from './recordings/requests.js';
+import { callRequest, callSource, canTranscribe, type CallRequest } from './recordings/requests.js';
 import { RecordingProcessor, processingError } from './recordings/processing.js';
 import { handleCommand } from './llm/run.js';
 import { parseCommand, supportsDocuments } from './llm/commands.js';
@@ -177,9 +177,26 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   db.agenda.endInterruptedCalls();
 
   const app = express.Router();
-  function serializeRoomMessage(db: DB, row: MessageRow): SerializedMessage {
-    return serializeMessage(db, row, config.miniApps?.store.forMessage(roomId, row.id) ?? []);
+  function serializeRoomMessage(db: DB, row: MessageRow, viewerId?: number): SerializedMessage {
+    const message = serializeMessage(db, row, config.miniApps?.store.forMessage(roomId, row.id) ?? []);
+    return viewerId === undefined ? message : messageForViewer(message, viewerId);
   }
+  // Le message conserve le lien vers le rapport, sans dupliquer son texte dans
+  // l’historique envoyé au LLM. Résoudre le contenu avec les droits du lecteur.
+  const reportLabel = 'Compte rendu de la réunion.';
+  function messageForViewer(message: SerializedMessage, userId: number): SerializedMessage {
+    if (!message.user.isBot || message.files.length !== 1) return message;
+    const file = message.files[0];
+    if (file.artifact !== 'report' && file.artifact !== 'transcript') return message;
+    if (file.callId !== null && !mayReadCall(db.getCallById(file.callId), userId)) {
+      return { ...message, content: 'Document réservé aux participants de la réunion.', files: [] };
+    }
+    if (file.artifact === 'report' && message.content === reportLabel) {
+      return { ...message, content: db.documentText(file.id) ?? reportLabel };
+    }
+    return message;
+  }
+
   function miniAppsChanged(id: string): void {
     broadcast({ type: 'miniAppsChanged', appId: id });
   }
@@ -363,7 +380,11 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
 
   function publishUserMessage({ row, notifications }: ReturnType<typeof saveUserMessage>): SerializedMessage {
     const msg = serializeRoomMessage(db, row);
-    broadcast({ type: 'message', message: msg });
+    if (msg.user.isBot && msg.files.length) {
+      for (const id of online.keys()) notifyUser(id, { type: 'message', message: messageForViewer(msg, id) });
+    } else {
+      broadcast({ type: 'message', message: msg });
+    }
     if (notifications.length) {
       const preview = messagePreview(msg.content);
       for (const { id, kind, recipientId } of notifications) {
@@ -399,9 +420,9 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   function dispatchCommand(msg: SerializedMessage): void {
     const command = parseCommand(msg.content);
     if (command) {
-      const kind = callRequest(command.arg, msg.files.length > 0);
-      if (kind) {
-        trackTask(respondToCallRequest(msg, kind));
+      const request = callRequest(command.arg, msg.files.length > 0);
+      if (request) {
+        trackTask(respondToCallRequest(msg, request));
         return;
       }
       const task = handleCommand(
@@ -439,21 +460,24 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     publishUserMessage(publication);
   }
 
-  async function respondToCallRequest(msg: SerializedMessage, kind: 'cr' | 'transcript' | 'choose') {
+  async function respondToCallRequest(msg: SerializedMessage, request: CallRequest) {
     assistantActivity(true);
     try {
-      if (kind === 'choose') {
-        postBotMessage('Pour identifier cette réunion, ouvrez-la dans l’agenda ou joignez sa transcription à votre demande.');
-        return;
-      }
-      const source = callSource(db, db.listFilesByMessage(msg.id));
+      const { kind } = request;
+      const source = callSource(db, db.listFilesByMessage(msg.id), {
+        request, timestamp: Date.parse(msg.createdAt), zone: config.AGENDA_TIME_ZONE,
+        allowed: (call) => mayReadCall(call, msg.user.id),
+        running: new Set(processor.active().map((job) => job.sourceId)),
+      });
       if (!mayProcess(source, msg.user.id)) throw new HttpError(403, 'Cette réunion est réservée aux participants invités.');
       if (kind === 'transcript' && !canTranscribe(source)) {
         throw new HttpError(400, 'Pour transcrire une réunion, joignez un enregistrement audio.');
       }
       const result = kind === 'cr' ? await processor.derive(source, 'cr', msg.user.id)
         : source.meeting_artifact === 'transcript' ? source : await processor.transcribe(source, msg.user.id);
-      publishArtifact((kind === 'cr' ? 'Compte rendu' : 'Transcription') + ' de « ' + source.name + ' ».', result);
+      if (kind === 'cr') await config.documents!.waitReady(db, result.id);
+      if (!mayProcess(result, msg.user.id)) throw new HttpError(403, 'Cette réunion est réservée aux participants invités.');
+      publishArtifact(kind === 'cr' ? reportLabel : 'Transcription de l’appel.', result);
     } catch (error) {
       postBotMessage(processingError(error).message);
     } finally { assistantActivity(false); }
@@ -629,7 +653,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       return;
     }
     const rows = db.listMessages(parsed.data.limit, parsed.data.before);
-    res.json({ messages: rows.reverse().map((r) => serializeRoomMessage(db, r)) });
+    res.json({ messages: rows.reverse().map((r) => serializeRoomMessage(db, r, req.user!.id)) });
   });
 
   const receiptQuery = z.object({
@@ -680,7 +704,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     const older = db.listMessages(side + 1, row.id);
     const newer = db.listMessagesAfter(side + 1, row.id);
     const messages = [...older.slice(0, side).reverse(), row, ...newer.slice(0, side)];
-    res.json({ messages: messages.map((item) => serializeRoomMessage(db, item)), hasMore: older.length > side, hasNewer: newer.length > side });
+    res.json({ messages: messages.map((item) => serializeRoomMessage(db, item, req.user!.id)), hasMore: older.length > side, hasNewer: newer.length > side });
   });
 
   const postSchema = z.object({
@@ -1294,6 +1318,10 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       res.status(404).json({ error: 'Fichier introuvable' });
       return;
     }
+    if (!mayProcess(file, req.user!.id)) {
+      res.status(403).json({ error: 'Cette réunion est réservée aux participants invités.' });
+      return;
+    }
     res.download(path.join(uploadsDir, file.path), file.name);
   });
 
@@ -1329,11 +1357,15 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     },
   });
 
-  function mayProcess(file: FileRow, userId: number) {
-    if (!file.call_id) return true;
-    const call = db.getCallById(file.call_id);
+  function mayReadCall(call: CallRow | undefined, userId: number) {
+    if (!call) return false;
     const account = directory.getAccount(userId);
-    return !!call && !!account && (call.meeting_id === null || canEnterMeeting(db, call.meeting_id, userId, directory.role(account)));
+    return !!account && !!directory.accessRoom(account, roomId)
+      && (call.meeting_id === null || canEnterMeeting(db, call.meeting_id, userId, directory.role(account)));
+  }
+
+  function mayProcess(file: FileRow, userId: number) {
+    return file.call_id === null || mayReadCall(db.getCallById(file.call_id), userId);
   }
 
   function ownedRecording(req: express.Request) {
@@ -1651,7 +1683,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       } else if (msg.data.type === 'history') {
         const limit = Math.min(Math.max(Math.trunc(msg.data.limit ?? 50), 1), 200);
         const rows = db.listMessages(limit, typeof msg.data.before === 'number' ? msg.data.before : undefined);
-        ws.send(JSON.stringify({ type: 'history', messages: rows.reverse().map((r) => serializeRoomMessage(db, r)) }));
+        ws.send(JSON.stringify({ type: 'history', messages: rows.reverse().map((r) => serializeRoomMessage(db, r, user.id)) }));
       } else if (msg.data.type === 'signal' && typeof msg.data.to === 'number') {
         if (
           (msg.data.callId !== undefined || activeCall?.row.meeting_id != null) &&
