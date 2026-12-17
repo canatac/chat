@@ -1309,12 +1309,16 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     publishUserMessage(publication);
   });
   const recordingSegments = new RecordingSegments(config, db, uploadsDir, async (recording) => {
-    broadcast({ type: 'callTranscript', callId: recording.call_id, recordingId: recording.id, ...recordingSegments.status(recording.id) });
+    const status = recordingSegments.status(recording.id);
+    broadcast({ type: 'callTranscript', callId: recording.call_id, recordingId: recording.id, ...status });
+    const fileId = db.getRecording(recording.id)?.file_id;
+    if (fileId) processor.updateSegments(fileId, status.transcribed);
     trackTask(callAssistant.consider(recording.call_id));
   });
 
   const processor = new RecordingProcessor({
     db, config, uploadsDir, segments: recordingSegments,
+    changed: () => broadcast({ type: 'transcriptionsChanged' }),
     saved: (userId, source, result, status) => {
       const proof = !status ? '' : ' · ' + (status.source === 'audio' ? 'Lecture de l’audio' : 'Assemblage des parties')
         + ' · ' + status.completed + ' partie(s)' + (status.durationSeconds ? ' · ' + Math.round(status.durationSeconds) + ' s' : '');
@@ -1520,6 +1524,17 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       const error = processingError(err);
       res.status(error.statusCode).json({ error: error.message });
     }
+  });
+
+  // L’événement WebSocket ne contient aucune donnée du fichier. Les autorisations
+  // sont revérifiées à chaque lecture, y compris après un changement de réunion.
+  app.get('/api/transcriptions', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const jobs = processor.active().flatMap((job) => {
+      const file = db.getFileById(job.sourceId);
+      return file && mayProcess(file, req.user?.id ?? -1) ? [{ ...job, name: file.name }] : [];
+    });
+    res.json({ jobs });
   });
 
   const transcribeOptions = z.object({ force: z.boolean().optional(), background: z.boolean().optional() });

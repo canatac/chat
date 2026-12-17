@@ -345,12 +345,14 @@ export const api = {
   },
   derive: (fileId: number, kind: 'resume' | 'cr') =>
     req<{ file: FileItem }>(`/api/files/${fileId}/derive`, { method: 'POST', body: JSON.stringify({ kind }) }),
-  transcribe: async (fileId: number, force = false, onProgress?: (text: string) => void) => {
+  activeTranscriptions: (signal: AbortSignal) =>
+    req<{ jobs: (TranscriptionStatus & { name: string })[] }>('/api/transcriptions', { signal, cache: 'no-store' }),
+  transcribe: async (fileId: number, force = false, onProgress?: (job: TranscriptionStatus) => void) => {
     const url = '/api/files/' + fileId + '/transcribe';
     type Result = { file?: FileItem; job?: TranscriptionStatus };
     let response = await req<Result>(url, { method: 'POST', body: JSON.stringify({ force, background: true }) });
     while (response.job?.state === 'running') {
-      onProgress?.(transcriptionNotice(response.job));
+      onProgress?.(response.job);
       await new Promise((resolve) => setTimeout(resolve, 1200));
       response = await req<Result>(url + '/' + response.job.id, { cache: 'no-store' });
     }

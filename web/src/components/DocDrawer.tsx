@@ -67,7 +67,8 @@ import type { ChatSocket } from '../ws';
 import DocumentExplorerList, { explorerColors, type DocumentItem, type DocumentView } from './DocumentExplorerList';
 import DocumentPlaces, { type DocumentPlace } from './DocumentPlaces';
 import MoveConflictDialog from './MoveConflictDialog';
-import { confirmRetranscription, isAudioFile } from '../transcription';
+import { TranscriptionProgress, useTranscriptions } from './TranscriptionProgress';
+import { confirmRetranscription, isAudioFile, type TranscriptionStatus } from '../transcription';
 import MeetingDocumentDialog from './MeetingDocumentDialog';
 import DocumentAnalysis from './DocumentAnalysis';
 
@@ -156,6 +157,9 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const jobs = useTranscriptions();
+  const [localJob, setLocalJob] = useState<(TranscriptionStatus & { name: string })>();
+  const visibleJobs = localJob && !jobs.some((item) => item.id === localJob.id) ? [...jobs, localJob] : jobs;
   const [transcribing, setTranscribing] = useState(false);
   const [reading, setReading] = useState<{ file: FileItem; notice?: string }>();
   const [actionNotice, setActionNotice] = useState<string | null>(null);
@@ -498,14 +502,17 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
     setActionNotice('Vérification de la transcription…');
     contentRef.current?.scrollTo({ top: 0 });
     try {
-      const result = await api.transcribe(file.id, force, setActionNotice);
+      const result = await api.transcribe(file.id, force, (job) => {
+        setActionNotice(null);
+        setLocalJob({ ...job, name: file.name });
+      });
       setActionNotice(result.notice + ' — ' + result.file.name);
       setReading(result);
       reload();
     } catch (error) {
       setActionNotice(null);
       setActionError(errorMessage(error, 'Erreur de transcription.'));
-    } finally { setTranscribing(false); }
+    } finally { setTranscribing(false); setLocalJob(undefined); }
   };
 
   const runDialogAction = async (action: () => Promise<unknown>, close: () => void, fallback: string) => {
@@ -704,6 +711,7 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
   const closeExplorer = () => {
     detailRequest.current += 1;
     setDetail(null);
+    setReading(undefined);
     setMenu(null);
     setPlacesAnchor(null);
     setGroupSource(null);
@@ -969,6 +977,9 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
             </Box>
           )}
 
+          {visibleJobs.length > 0 && <Box sx={{ px: horizontalPadding, bgcolor: '#f0f8f6', flexShrink: 0, maxHeight: '28vh', overflowY: 'auto', borderBottom: '1px solid ' + explorerColors.border }}>
+            {visibleJobs.map((job) => <TranscriptionProgress key={job.id} job={job} name={job.name} />)}
+          </Box>}
           <Box ref={contentRef} data-document-scroll {...(!showPaths ? documentDropAttributes({ kind: 'folder', id: currentId }) : {})} sx={{ px: horizontalPadding, pt: { xs: 1.55, sm: 2 }, pb: 3, flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', ...documentDropStyle }} aria-busy={loading || loadingMore}>
             {actionError && <Alert severity="error" onClose={() => setActionError(null)} sx={{ mb: 2 }}>{actionError}</Alert>}
             {actionNotice && <Alert severity={transcribing ? 'info' : 'success'} role="status" onClose={() => setActionNotice(null)} closeText="Fermer" sx={{ mb: 1.5 }}>{actionNotice}</Alert>}
@@ -1043,12 +1054,12 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
               </MenuItem>
             )}
             {isAudioFile(menuTarget.item) && (
-              <MenuItem disabled={transcribing} onClick={() => void transcribe(menuTarget.item)}>
+              <MenuItem disabled={transcribing || jobs.some((job) => job.sourceId === menuTarget.item.id)} onClick={() => void transcribe(menuTarget.item)}>
                 <ListItemIcon><RecordVoiceOverIcon fontSize="small" /></ListItemIcon>Transcrire (STT)
               </MenuItem>
             )}
             {isAudioFile(menuTarget.item) && (
-              <MenuItem disabled={transcribing} onClick={() => void transcribe(menuTarget.item, true)}>
+              <MenuItem disabled={transcribing || jobs.some((job) => job.sourceId === menuTarget.item.id)} onClick={() => void transcribe(menuTarget.item, true)}>
                 <ListItemIcon><RefreshIcon fontSize="small" /></ListItemIcon>Retranscrire depuis l’audio
               </MenuItem>
             )}
@@ -1227,7 +1238,9 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
           {detail && (
             <>
               <Typography variant="subtitle1" sx={{ fontWeight: 750, overflowWrap: 'anywhere', mb: 1.5 }}>{detail.file.name}</Typography>
-              <Box sx={{ mb: 2 }}><DocumentAnalysis analysis={detail.file.analysis} details /></Box>
+              <Box sx={{ mb: 2 }}><DocumentAnalysis analysis={detail.file.analysis} details />
+                {visibleJobs.filter((job) => job.sourceId === detail.file.id).map((job) => <TranscriptionProgress key={job.id} job={job} />)}
+              </Box>
               <Typography variant="body2" sx={{ mb: 2 }}>Extraction locale : PDF, images et documents bureautiques. Le texte utilisé sera contrôlé par LinGuard avant l’envoi à l’IA.</Typography>
               <Box
                 component="dl"

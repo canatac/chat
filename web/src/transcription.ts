@@ -2,6 +2,9 @@ import type { MessageFile } from './types';
 
 export interface TranscriptionStatus {
   id: string;
+  sourceId: number;
+  phase: 'queued' | 'prepare' | 'processing' | 'saving';
+  totalSeconds?: number | null;
   source: 'existing' | 'segments' | 'audio';
   state: 'running' | 'done';
   completed: number;
@@ -19,14 +22,36 @@ export function transcriptionNotice(job: TranscriptionStatus): string {
   const duration = Math.round(job.durationSeconds ?? 0);
   const time = duration > 0 ? Math.floor(duration / 60) + ' min ' + String(duration % 60).padStart(2, '0') + ' s' : '';
   const count = job.total ? job.completed + '/' + job.total : String(job.completed);
-  const parts = (job.completed || job.total) ? count + (job.completed === 1 && !job.total ? ' partie' : ' parties') : '';
+  const parts = (job.completed || job.total) ? count + (job.completed === 1 && (job.total ?? 1) === 1 ? ' partie' : ' parties') : '';
   const running = job.state === 'running';
   const title = job.source === 'audio'
     ? running ? 'Lecture de l’audio en cours…' : 'Nouvelle transcription depuis l’audio'
     : running ? 'Reprise des parties en cours…' : 'Transcription assemblée à partir des parties de l’appel';
-  return [title, parts, time].filter(Boolean).join(' · ');
+  return [title, running ? '' : '100 %', parts, time].filter(Boolean).join(' · ');
 }
 
 export function confirmRetranscription() {
   return window.confirm('Relire tout l’audio avec le service de transcription configuré ? Cette opération peut être facturée. La version précédente sera conservée.');
+}
+
+export function transcriptionProgress(job: TranscriptionStatus) {
+  function clock(value: number) {
+    const seconds = Math.round(value);
+    return Math.floor(seconds / 60) + ' min ' + String(seconds % 60).padStart(2, '0') + ' s';
+  }
+  const estimate = job.totalSeconds && job.totalSeconds > 0 ? job.totalSeconds : null;
+  const measured = job.durationSeconds ?? 0;
+  const ratio = estimate && measured ? measured / estimate : job.total ? job.completed / job.total : null;
+  // Seule la sauvegarde réussie permet d’afficher 100 %. Pas de progression simulée
+  // quand le fournisseur traite un envoi unique sans information intermédiaire.
+  const percent = job.state === 'done' ? 100 : ratio !== null && ratio > 0 ? Math.min(99, Math.floor(100 * ratio)) : null;
+  const stage = job.state === 'done' ? 'Transcription enregistrée'
+    : job.phase === 'queued' ? 'Transcription en attente'
+    : job.phase === 'prepare' ? 'Préparation de l’audio'
+    : job.phase === 'saving' ? 'Enregistrement du texte'
+    : job.source === 'segments' ? 'Reprise de la transcription' : 'Transcription depuis l’audio';
+  const count = job.total ? job.completed + '/' + job.total : String(job.completed);
+  const parts = job.total || job.completed ? count + ((job.total ?? job.completed) === 1 ? ' partie traitée' : ' parties traitées') : '';
+  const time = estimate ? clock(measured) + ' / ' + clock(estimate) : measured ? clock(measured) + ' traitées' : '';
+  return { percent, stage, details: [parts, time].filter(Boolean).join(' · ') };
 }

@@ -25,7 +25,9 @@ export interface TranscriptionStatus {
   sourceId: number;
   source: 'existing' | 'segments' | 'audio';
   state: 'running' | 'done' | 'failed';
+  phase: 'queued' | 'prepare' | 'processing' | 'saving';
   completed: number;
+  totalSeconds?: number | null;
   total?: number;
   durationSeconds?: number | null;
   transcriptId?: number;
@@ -41,6 +43,7 @@ interface ProcessingOptions {
   config: Config;
   uploadsDir: string;
   segments: RecordingSegments;
+  changed: () => void;
   saved: (userId: number, source: FileRow, result: FileRow, status?: TranscriptionStatus) => void;
 }
 
@@ -55,6 +58,18 @@ export class RecordingProcessor {
 
   transcribe(file: FileRow, userId: number, mode: Mode = 'normal'): Promise<FileRow> {
     return this.start(file, userId, mode).result;
+  }
+
+  active() {
+    return Array.from(this.transcripts.values(), (job) => job.info).filter((info) => info.state === 'running');
+  }
+
+  updateSegments(sourceId: number, transcribed: number) {
+    const info = this.transcripts.get(sourceId)?.info;
+    if (info?.source === 'segments' && info.completed !== transcribed) {
+      info.completed = transcribed;
+      this.options.changed();
+    }
   }
 
   status(sourceId: number, id: string) {
@@ -72,7 +87,7 @@ export class RecordingProcessor {
     }
     const { db, uploadsDir } = this.options;
     const existing = db.transcriptFor(file);
-    const info: TranscriptionStatus = { id: randomUUID(), sourceId: file.id, source: 'audio', state: 'running', completed: 0 };
+    const info: TranscriptionStatus = { id: randomUUID(), sourceId: file.id, source: 'audio', state: 'running', phase: 'queued', completed: 0 };
     if (mode !== 'fresh' && existing && existing.size > 0 && fs.existsSync(path.join(uploadsDir, existing.path))) {
       return { info: { ...info, source: 'existing', state: 'done', transcriptId: existing.id }, result: Promise.resolve(existing) };
     }
@@ -88,12 +103,14 @@ export class RecordingProcessor {
       throw error;
     }).finally(() => {
       this.transcripts.delete(file.id);
+      this.options.changed();
       // Seuls les compteurs restent consultables après traitement, sans le texte.
       setTimeout(() => this.history.delete(info.id), 15 * 60_000).unref();
     });
     this.history.set(info.id, info);
     const job = { info, result };
     this.transcripts.set(file.id, job);
+    this.options.changed();
     return job;
   }
 
@@ -108,6 +125,7 @@ export class RecordingProcessor {
     const resume = parts?.some((part) => part.transcript === null && part.error !== null);
     if (mode !== 'fresh' && (mode === 'automatic' || resume) && take && parts?.length && parts.every((s) => s.transcript !== null || fs.existsSync(path.join(uploadsDir, s.path)))) {
       info.source = 'segments';
+      info.phase = 'processing';
       info.total = parts.length;
       info.completed = parts.filter((s) => s.transcript !== null).length;
       await segments.transcribe(take, true);
@@ -129,10 +147,13 @@ export class RecordingProcessor {
       try {
         const result = await transcribeFile(config, path.join(uploadsDir, file.path), file.name, file.mime,
           (p) => {
+            info.phase = p.phase === 'done' ? 'saving' : p.phase === 'prepare' ? 'prepare' : 'processing';
+            if (p.totalSeconds) info.totalSeconds = p.totalSeconds;
             if (p.segment) info.completed = p.segment;
             if (p.totalSegments) info.total = p.totalSegments;
             if (p.phase === 'done' && !info.completed) info.total = info.completed = 1;
             if (p.durationSeconds !== undefined) info.durationSeconds = p.durationSeconds;
+            if (p.phase !== 'done') this.options.changed();
           });
         text = result.text.trim();
         db.insertUsage({ userId, messageId: file.message_id, command: 'stt', provider: config.STT_PROVIDER, model: config.STT_MODEL,

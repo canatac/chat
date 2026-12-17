@@ -75,10 +75,11 @@ export interface TranscriptionResult {
 }
 
 export interface SttProgress {
-  phase: 'start' | 'prepare' | 'segment' | 'done';
+  phase: 'start' | 'prepare' | 'processing' | 'segment' | 'done';
   sizeMb?: number;
   segment?: number;
   totalSegments?: number;
+  totalSeconds?: number | null;
   durationSeconds?: number | null;
 }
 
@@ -192,7 +193,7 @@ async function transcribeFileBounded(
   // Un WebM sans durée doit aussi être lu jusqu’à EOF. Les prises déjà fractionnées
   // et les messages vocaux courts conservent leur envoi direct, sans réencodage.
   if (sizeBytes <= maxBytes && (duration === undefined || (duration !== null && duration <= chunkSec + 1))) {
-    onProgress?.({ phase: 'start', sizeMb: sizeBytes / 1048576 });
+    onProgress?.({ phase: 'start', sizeMb: sizeBytes / 1048576, totalSegments: 1, totalSeconds: duration });
     const r = await transcribeOneFile(cfg, stt, filePath, filename, mime, null);
     checkCoverage(r, duration ?? null, 1);
     r.durationSeconds ??= duration ?? null;
@@ -202,6 +203,7 @@ async function transcribeFileBounded(
   if (!ffmpegAvailable()) throw new Error('Fichier trop gros ou sans durée et ffmpeg indisponible pour le découper.');
   if (sizeBytes <= maxBytes) prepare();
   const estimate = duration ? Math.max(1, Math.ceil((duration - 1) / chunkSec)) : undefined;
+  onProgress?.({ phase: 'processing', totalSegments: estimate, totalSeconds: duration });
   const parts: string[] = [];
   let seconds = 0;
   let prompt: string | null = null;
