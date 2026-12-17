@@ -156,6 +156,9 @@ async function transcribeAndStore(
       Buffer.byteLength(text),
       tFname,
       fileRow.call_id,
+      fileRow.folder_id,
+      'transcript',
+      fileRow.id,
     );
     if (deps.config.documents) deps.config.documents.enqueue(deps.db, transcriptRow.id);
     else chunkText(text, deps.config.RAG_CHUNK_SIZE).forEach((c, i) => deps.db.insertChunk(transcriptRow.id, i, c));
@@ -251,7 +254,7 @@ export async function handleLinkCommand(deps: LinkDeps, msg: { id: number; conte
       userId: deps.userId,
     });
 
-    deps.config.documents?.enqueue(deps.db, fileRow.id);
+    if (fileRow.document_status !== 'media') deps.config.documents?.enqueue(deps.db, fileRow.id);
 
     let transcriptRow: FileRow | null = null;
     let sttError: string | null = null;
@@ -270,7 +273,7 @@ export async function handleLinkCommand(deps: LinkDeps, msg: { id: number; conte
         } else if (p.phase === 'prepare') {
           postProgress(`⚙️ Compression 16 kHz mono avant envoi (${p.sizeMb?.toFixed(0)} Mo)…`, true);
         } else if (p.phase === 'segment') {
-          postProgress(`🎙️ Transcription : segment ${p.segment}/${p.totalSegments} OK…`, true);
+          postProgress(`🎙️ Transcription : segment ${p.segment}${p.totalSegments ? '/' + p.totalSegments : ''} OK…`, true);
         }
       });
       transcriptRow = tr.row;
@@ -282,7 +285,6 @@ export async function handleLinkCommand(deps: LinkDeps, msg: { id: number; conte
           const webmPath = path.join(uploadsDir, webmName);
           const webmSize = fs.statSync(webmPath).size;
           webmRow = deps.db.insertFile(deps.db.getBot().id, null, displayName.replace(/\.[^.]+$/, '') + '.webm', 'audio/webm', webmSize, webmName, null);
-          deps.config.documents?.enqueue(deps.db, webmRow.id);
         } catch {
           // transcodage best-effort
         }

@@ -470,6 +470,7 @@ test('commande @assistant importe : télécharge un média depuis une URL, le d�
   assert.ok(fetched, 'fichier téléchargé présent en base');
   assert.equal(fetched!.size, payload.length);
   assert.equal(fetched!.mime, 'audio/mp4');
+  assert.equal(fetched!.document_status, 'media');
   assert.ok(fetched!.message_id !== null);
   ws.close();
   srv.closeAllConnections?.();
