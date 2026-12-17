@@ -2,7 +2,7 @@ import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
 import IosShareRoundedIcon from '@mui/icons-material/IosShareRounded';
 import WhatsAppIcon from '@mui/icons-material/WhatsApp';
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useId, useState } from 'react';
 import { canShareText, whatsappLink, writeClipboard, type TextContent } from '../sharing';
 import { chatColors } from '../theme';
@@ -20,7 +20,12 @@ interface Props {
   getContent: () => TextContent;
 }
 
-export function CopyButton({ subject, getContent, withLabel = false }: Props & { withLabel?: boolean }) {
+interface CopyProps extends Props {
+  withLabel?: boolean;
+  forWhatsApp?: boolean;
+}
+
+export function CopyButton({ subject, getContent, withLabel, forWhatsApp }: CopyProps) {
   const titleId = useId();
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState<string>();
@@ -31,7 +36,8 @@ export function CopyButton({ subject, getContent, withLabel = false }: Props & {
   }, [copied]);
 
   async function copy() {
-    const content = getContent();
+    const source = getContent();
+    const content = forWhatsApp ? { text: source.whatsapp ?? source.text } : source;
     try {
       await writeClipboard(content);
       setCopied(true);
@@ -40,11 +46,12 @@ export function CopyButton({ subject, getContent, withLabel = false }: Props & {
     }
   }
 
-  const label = copied ? 'Copié' : 'Copier ' + subject;
-  const icon = copied ? <CheckRoundedIcon color="success" /> : <ContentCopyRoundedIcon />;
+  const label = copied ? 'Copié' : forWhatsApp ? 'Copier pour WhatsApp' : 'Copier ' + subject;
+  const icon = copied ? <CheckRoundedIcon color="success" />
+    : forWhatsApp && !withLabel ? <WhatsAppIcon sx={{ color: chatColors.accent }} /> : <ContentCopyRoundedIcon />;
   return <>
     {withLabel
-      ? <Button aria-label={label} onClick={copy} startIcon={icon} sx={buttonStyle}>{copied ? 'Copié' : 'Copier'}</Button>
+      ? <Button aria-label={label} onClick={copy} startIcon={icon} sx={buttonStyle}>{copied || forWhatsApp ? label : 'Copier'}</Button>
       : <IconButton title={label} aria-label={label} onClick={copy} sx={iconStyle}>{icon}</IconButton>}
     {manual !== undefined && (
       <Dialog open fullWidth maxWidth="sm" onClose={() => setManual(undefined)} aria-labelledby={titleId}>
@@ -60,9 +67,13 @@ export function CopyButton({ subject, getContent, withLabel = false }: Props & {
   </>;
 }
 
-function ShareDialog({ subject, initial, onClose }: { subject: string; initial: string; onClose: () => void }) {
+function ShareDialog({ subject, initial, onClose }: { subject: string; initial: TextContent; onClose: () => void }) {
   const titleId = useId();
-  const [text, setText] = useState(initial);
+  const hasFormat = !!initial.whatsapp && initial.whatsapp !== initial.text;
+  const [formatted, setFormatted] = useState(hasFormat);
+  const original = formatted ? initial.whatsapp ?? initial.text : initial.text;
+  const [draft, setDraft] = useState<string>();
+  const text = draft ?? original;
   const [error, setError] = useState(false);
   const link = whatsappLink(text);
   const empty = !text.trim();
@@ -83,11 +94,24 @@ function ShareDialog({ subject, initial, onClose }: { subject: string; initial: 
       slotProps={{ paper: { sx: { m: { xs: 1.5, sm: 4 }, width: '100%', borderRadius: '16px' } } }}>
       <DialogTitle id={titleId} sx={{ fontWeight: 700, pb: 1 }}>Partager {subject}</DialogTitle>
       <DialogContent>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: hasFormat ? 1 : 2.5 }}>
           Vérifiez le texte avant de le partager hors du salon. Les pièces jointes restent dans la chatroom.
         </Typography>
-        <TextField label="Texte à partager" value={text} onChange={(event) => { setText(event.target.value); setError(false); }}
-          multiline fullWidth rows={6} slotProps={{ htmlInput: { spellCheck: false } }} />
+        {hasFormat && <Box sx={{ mb: 2 }}>
+          {/* Repartir du document après une retouche pourrait réintroduire du texte confidentiel. */}
+          <FormControlLabel label="Format WhatsApp" sx={{ ml: -0.5 }}
+            control={<Switch size="small" checked={formatted} disabled={draft !== undefined}
+              onChange={(_, checked) => { setFormatted(checked); setError(false); }} />} />
+          <Typography variant="body2" color="text.secondary">
+            {draft !== undefined ? 'Le format est verrouillé pour conserver vos modifications.'
+              : formatted ? <>Dans WhatsApp, *texte* devient <strong>texte</strong> et _texte_ devient <em>texte</em>.</>
+                : 'Le texte sera partagé sans mise en forme.'}
+          </Typography>
+        </Box>}
+        <TextField label="Texte à partager" value={text} onChange={(event) => {
+          setDraft(event.target.value === original ? undefined : event.target.value);
+          setError(false);
+        }} multiline fullWidth rows={hasFormat ? 8 : 6} slotProps={{ htmlInput: { spellCheck: false } }} />
         {!empty && <>
           <Typography variant="body2" sx={{ mt: 1.5, color: chatColors.muted }}>
             {link
@@ -108,22 +132,24 @@ function ShareDialog({ subject, initial, onClose }: { subject: string; initial: 
           </Box>
         </>}
       </DialogContent>
-      <DialogActions sx={{ justifyContent: 'space-between', px: 2, borderTop: '1px solid ' + chatColors.border }}>
-        {!empty && <CopyButton subject="le texte" getContent={() => ({ text })} withLabel />}
+      <DialogActions sx={{ justifyContent: 'space-between', flexWrap: 'wrap', px: 2, borderTop: '1px solid ' + chatColors.border }}>
+        {!empty && <CopyButton key={formatted ? 'whatsapp' : 'plain'} subject="le texte"
+          forWhatsApp={formatted} withLabel getContent={() => ({ text })} />}
         <Button onClick={onClose} sx={{ ...buttonStyle, ml: 'auto' }}>Fermer</Button>
       </DialogActions>
     </Dialog>
   );
 }
 
-export default function ContentActions({ subject, getContent }: Props) {
-  const [preview, setPreview] = useState<string>();
+export default function ContentActions({ subject, getContent, markdown }: Props & { markdown?: boolean }) {
+  const [preview, setPreview] = useState<TextContent>();
   const label = 'Partager ' + subject;
   return (
     <Box sx={{ display: 'inline-flex', gap: 0.25, alignItems: 'center' }}>
       <CopyButton subject={subject} getContent={getContent} />
+      {markdown && <CopyButton subject={subject} getContent={getContent} forWhatsApp />}
       <IconButton title={label} aria-label={label} aria-haspopup="dialog" sx={iconStyle}
-        onClick={() => setPreview(getContent().text)}>
+        onClick={() => setPreview(getContent())}>
         <IosShareRoundedIcon />
       </IconButton>
       {preview !== undefined && <ShareDialog subject={subject} initial={preview} onClose={() => setPreview(undefined)} />}

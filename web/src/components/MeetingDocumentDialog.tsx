@@ -70,8 +70,8 @@ export default function MeetingDocumentDialog({ file, notice, onClose }: { file:
         ))}
       </DialogContent>
       <DialogActions sx={{ flexWrap: 'wrap' }}>
-        {document?.text && <ContentActions subject={subject}
-          getContent={() => markdown ? renderedContent(content.current, document.text) : { text: document.text }} />}
+        {document?.text && <ContentActions subject={subject} markdown={markdown}
+          getContent={() => markdown ? renderedContent(content.current) : { text: document.text }} />}
         <Button disabled={!document} startIcon={<DownloadOutlinedIcon />} onClick={() => { if (document) saveBlob(document.blob, file.name); }}>
           Télécharger
         </Button>

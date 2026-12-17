@@ -1,12 +1,15 @@
+import { whatsappText } from './whatsapp';
+
 export interface TextContent {
   text: string;
   html?: string;
+  whatsapp?: string;
 }
 
 // Le lecteur et le chat utilisent le même rendu Markdown. Lire seulement son corps,
 // au clic, sans inclure les boutons, les pièces jointes ni les URL masquées.
-export function renderedContent(element: HTMLElement | null, fallback: string): TextContent {
-  if (!element) return { text: fallback };
+export function renderedContent(element: HTMLElement | null): TextContent {
+  if (!element) return { text: '' };
   const root = element.cloneNode(true) as HTMLElement;
   root.querySelectorAll('[data-copy-ignore],button').forEach((el) => el.remove());
   root.querySelectorAll<HTMLInputElement>('input[type=checkbox]').forEach((box) => box.replaceWith(box.checked ? '☑ ' : '☐ '));
@@ -16,6 +19,7 @@ export function renderedContent(element: HTMLElement | null, fallback: string): 
     }
   }
   const html = root.innerHTML;
+  const whatsapp = whatsappText(root);
 
   // Pour les destinations en texte brut, préserver la structure des listes et tableaux.
   for (const list of root.querySelectorAll('ol,ul')) {
@@ -34,7 +38,7 @@ export function renderedContent(element: HTMLElement | null, fallback: string): 
     const rows = Array.from(table.rows, (row) => Array.from(row.cells, (cell) => cell.textContent?.trim()).join(' | '));
     table.replaceWith(rows.join('\n') + '\n');
   });
-  return { text: root.textContent?.trim() || fallback, html };
+  return { text: root.textContent?.trim() ?? '', html, whatsapp };
 }
 
 export async function writeClipboard({ text, html }: TextContent) {
