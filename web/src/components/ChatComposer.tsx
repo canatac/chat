@@ -2,6 +2,7 @@ import AlternateEmailRoundedIcon from '@mui/icons-material/AlternateEmailRounded
 import AttachFileOutlinedIcon from '@mui/icons-material/AttachFileOutlined';
 import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
 import CloseIcon from '@mui/icons-material/Close';
+import ContentPasteRoundedIcon from '@mui/icons-material/ContentPasteRounded';
 import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import {
@@ -189,6 +190,29 @@ export default function ChatComposer({ onPublished, onAgenda, onTyping, typing, 
     const next = insertMentionTrigger(draft, input?.selectionStart ?? draft.length, input?.selectionEnd ?? draft.length);
     changeDraft(next.text, next.caret);
     focusAt(next.caret);
+  }
+
+  async function pasteText() {
+    const input = textInput.current;
+    if (!input || sending) return;
+    const { selectionStart, selectionEnd } = input;
+    try {
+      const pasted = (await navigator.clipboard.readText()).replace(/\r\n?/g, '\n');
+      // Une autorisation peut rester en attente pendant que le brouillon change.
+      if (textInput.current !== input || input.value !== draft || submitPending.current) return;
+      if (!pasted) {
+        setError('Le presse-papiers ne contient aucun texte.');
+        return;
+      }
+      const position = selectionStart + pasted.length;
+      setError(null);
+      changeDraft(draft.slice(0, selectionStart) + pasted + draft.slice(selectionEnd), position);
+      focusAt(position);
+    } catch {
+      if (textInput.current !== input) return;
+      input.focus();
+      setError('Collez le texte avec Ctrl+V, ⌘V ou un appui long dans le champ de saisie.');
+    }
   }
 
   const submit = async () => {
@@ -392,6 +416,13 @@ export default function ChatComposer({ onPublished, onAgenda, onTyping, typing, 
               <span>
                 <IconButton aria-label="Joindre un fichier à la conversation" disabled={sending} onClick={() => fileInput.current?.click()} sx={toolStyle}>
                   <AttachFileOutlinedIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Tooltip title="Coller du texte">
+              <span>
+                <IconButton aria-label="Coller du texte" disabled={sending} onMouseDown={(event) => event.preventDefault()} onClick={pasteText} sx={toolStyle}>
+                  <ContentPasteRoundedIcon fontSize="small" />
                 </IconButton>
               </span>
             </Tooltip>

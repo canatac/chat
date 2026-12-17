@@ -1,9 +1,22 @@
 import { Box, Link } from '@mui/material';
-import { memo, type ComponentPropsWithoutRef } from 'react';
+import { memo, useRef, type ComponentPropsWithoutRef } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { chatColors } from '../theme';
 import { reportMarkdown } from '../reportMarkdown';
+import { CopyButton } from './ContentActions';
+
+function CodeBlock(props: ComponentPropsWithoutRef<'pre'>) {
+  const block = useRef<HTMLPreElement>(null);
+  return (
+    <Box sx={{ my: '0.75em', border: '1px solid ' + chatColors.border, borderRadius: '8px', overflow: 'hidden' }}>
+      <Box data-copy-ignore sx={{ display: 'flex', justifyContent: 'flex-end', px: 1 }}>
+        <CopyButton subject="le code" withLabel getContent={() => ({ text: block.current?.textContent?.replace(/\n$/, '') ?? '' })} />
+      </Box>
+      <pre {...props} ref={block} tabIndex={0} aria-label="Bloc de code" />
+    </Box>
+  );
+}
 
 function MarkdownLink({ href, children, ...props }: ComponentPropsWithoutRef<'a'>) {
   if (href?.startsWith('#')) return <Link {...props} href={href}>{children}</Link>;
@@ -21,7 +34,7 @@ const components: Components = {
   a: ({ node: _node, ...props }) => <MarkdownLink {...props} />,
   // Les images distantes restent des liens pour éviter un chargement automatique vers un tiers.
   img: ({ src, alt }) => <MarkdownLink href={src}>{alt || 'Voir l’image'}</MarkdownLink>,
-  pre: ({ node: _node, ...props }) => <pre {...props} tabIndex={0} aria-label="Bloc de code" />,
+  pre: ({ node: _node, ...props }) => <CodeBlock {...props} />,
   table: ({ node: _node, ...props }) => (
     <Box role="region" aria-label="Tableau" tabIndex={0} sx={{ maxWidth: '100%', overflowX: 'auto', my: '0.75em' }}>
       <table {...props} />
@@ -48,7 +61,7 @@ export default memo(function MarkdownContent({ content, report = false }: { cont
       '& blockquote': { mx: 0, my: '0.75em', pl: '1em', borderLeft: '3px solid ' + chatColors.border, color: chatColors.muted },
       '& a': { color: chatColors.accent, textUnderlineOffset: '0.15em' },
       '& code': { fontFamily: 'Consolas, "Liberation Mono", monospace', fontSize: '0.9em', bgcolor: '#142f330d', px: '0.3em', py: '0.1em', borderRadius: '4px' },
-      '& pre': { my: '0.75em', p: 1.1, maxWidth: '100%', overflowX: 'auto', bgcolor: '#142f330d', border: '1px solid ' + chatColors.border, borderRadius: '7px' },
+      '& pre': { m: 0, p: 1.1, maxWidth: '100%', overflowX: 'auto', bgcolor: '#142f330d' },
       '& pre code': { display: 'block', p: 0, bgcolor: 'transparent', whiteSpace: 'pre', overflowWrap: 'normal' },
       '& table': { borderCollapse: 'collapse', minWidth: '100%', width: 'max-content' },
       '& th, & td': { p: '0.5em 0.75em', minWidth: '8em', maxWidth: '24em', border: '1px solid ' + chatColors.border, verticalAlign: 'top' },

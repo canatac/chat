@@ -171,8 +171,8 @@ test('garde le brouillon après un échec et attend la confirmation avant de pub
     await expect(editor).toBeEmpty();
 
     await page.getByRole('button', { name: 'Commandes de l’assistant' }).click();
-    await page.getByRole('menuitem', { name: /\/ask/ }).click();
-    await expect(editor).toHaveValue('/ask ');
+    await page.getByRole('menuitem', { name: /@assistant/ }).click();
+    await expect(editor).toHaveValue('@assistant ');
     await expect(editor).toBeFocused();
     await editor.fill('Notes de la réunion');
     await editor.press('Shift+Enter');
@@ -180,7 +180,7 @@ test('garde le brouillon après un échec et attend la confirmation avant de pub
     await expect(editor).toHaveValue('Notes de la réunion\nÀ relire demain.');
 
     const initialFile = Buffer.from('Exemple de document partagé.');
-    await page.locator('input[aria-label="Fichier à joindre"]').setInputFiles({
+    await page.getByRole('form', { name: 'Rédaction du message' }).locator('input[aria-label="Fichier à joindre"]').setInputFiles({
       name: longFileName, mimeType: 'text/plain', buffer: initialFile,
     });
     const composer = page.getByRole('form', { name: 'Rédaction du message' });
@@ -219,23 +219,24 @@ for (const width of [320, 1440]) {
       const composer = page.getByRole('form', { name: 'Rédaction du message' });
       const editor = page.getByRole('textbox', { name: 'Écrire un message' });
       const name = 'Rapport de projet.txt';
-      await page.locator('input[aria-label="Fichier à joindre"]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('Budget du projet et conclusion.') });
+      await page.getByRole('form', { name: 'Rédaction du message' }).locator('input[aria-label="Fichier à joindre"]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('Budget du projet et conclusion.') });
       const commands = page.getByRole('button', { name: 'Commandes de l’assistant' });
       await expect(commands).toBeEnabled();
       await commands.click();
-      await expect(page.getByRole('menuitem', { name: /\/ask/ })).toBeEnabled();
-      await expect(page.getByRole('menuitem', { name: /\/lien/ })).toBeDisabled();
-      await page.getByRole('menuitem', { name: /\/resume/ }).click();
-      await expect(editor).toHaveValue('/resume ');
+      await expect(page.getByRole('menuitem', { name: /@assistant/ })).toBeEnabled();
+      await expect(page.getByRole('menuitem', { name: /^\/(ask|lien|resume)/ })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await composer.getByRole('button', { name: 'Résumer le fichier' }).click();
+      await expect(editor).toHaveValue('@assistant Résume ce document. ');
       await expect(composer).toContainText('Résumer le document joint');
       await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
       const timeline = page.getByRole('log', { name: 'Messages', exact: true });
       await expect(timeline.getByRole('button', { name: 'Télécharger ' + name, exact: true })).toHaveCount(1);
       await expect(timeline.getByText(/LLM non configuré côté serveur/)).toHaveCount(1);
       await timeline.getByRole('button', { name: 'Analyser ' + name, exact: true }).click();
-      await expect(editor).toHaveValue('/ask ');
+      await expect(editor).toHaveValue('@assistant ');
       await expect(composer.getByText(name, { exact: true })).toBeVisible();
-      await editor.fill('/ask Quel est le budget ?');
+      await editor.fill('@assistant Quel est le budget ?');
       await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
       await expect.poll(() => references.length).toBe(1);
       expect(references[0]).toHaveLength(1);
@@ -252,13 +253,13 @@ for (const width of [320, 1440]) {
       const { serializeMessage, toPublicFile } = await import('../../server/dist/app.js');
       const { documentIssue } = await import('../../server/dist/documents/issues.js');
       const user = db.getUserByName('Camille')!;
-      const row = db.insertMessage(user.id, '/resume de quoi parle ce document ?');
+      const row = db.insertMessage(user.id, '@assistant Résume ce document. De quoi parle ce document ?');
       const file = db.insertFile(user.id, row.id, 'MaelGard_Lancement 20261031.pdf', 'application/pdf', 1000, 'diagnostic.pdf');
       const issue = documentIssue('service-unreachable', 'Connexion refusée par le service documentaire.', { networkCode: 'ECONNREFUSED' });
       db.setDocumentStatus(file.id, 'blocked', issue.message, issue);
       await page.route('**/api/documents/service', (route) => route.fulfill({ json: { available: false, version: null, checkedAt: new Date().toISOString(), issue } }));
       ctx.broadcast({ type: 'message', message: serializeMessage(db, row) });
-      const bubble = page.locator(`[data-message-id="${row.id}"]`);
+      const bubble = page.getByRole('log', { name: 'Messages', exact: true }).locator(`[data-message-id="${row.id}"]`);
       await expect(bubble.getByText('Service documentaire injoignable', { exact: true })).toBeVisible();
       await expect(bubble.getByText('Connexion refusée par le service documentaire.', { exact: true })).toBeVisible();
       await expect(bubble).toContainText('Action : Vérifier le service documentaire');
@@ -362,7 +363,7 @@ test('sur mobile, synchronise le titre, la réception, la lecture et la saisie e
       const foreground = await receiver.newPage();
       await foreground.goto(base);
       await foreground.bringToFront();
-      const first = foreground.getByText('Premier message à lire', { exact: true });
+      const first = foreground.getByRole('log', { name: 'Messages', exact: true }).getByText('Premier message à lire', { exact: true });
       await expect(first).toHaveCount(0);
       await foreground.getByRole('button', { name: '2 nouveaux messages', exact: true }).tap();
       await expect(first).toBeInViewport();
@@ -390,17 +391,19 @@ test('affiche l’activité pendant la réponse de l’assistant de l’agenda',
       await pending;
       await route.fulfill({ status: 503, json: { error: 'Indisponibilité simulée' } });
     });
-    const editor = page.getByRole('textbox', { name: 'Écrire un message' });
-    await editor.fill('/agenda Combien d’appels prévus ?');
-    await editor.press('Enter');
-    const status = page.getByRole('status', { name: 'Activité de la conversation' });
+    await page.getByRole('button', { name: 'Agenda', exact: true }).click();
+    const agenda = page.getByRole('dialog', { name: 'Agenda du salon' });
+    await agenda.getByRole('button', { name: 'Assistant', exact: true }).click();
+    await agenda.getByRole('textbox', { name: 'Demande à l’assistant' }).fill('Combien d’appels prévus ?');
+    await agenda.getByRole('button', { name: 'Envoyer', exact: true }).click();
+    const status = agenda.getByRole('progressbar', { name: 'Interprétation de la demande' });
     try {
-      await expect(status).toHaveText('L’assistant consulte l’agenda');
+      await expect(status).toBeVisible();
     } finally {
       release();
     }
-    await expect(status).toBeEmpty();
-    await expect(page.getByRole('alert')).toContainText('Impossible d’interroger l’agenda.');
+    await expect(status).toHaveCount(0);
+    await expect(agenda.getByRole('alert')).toContainText('Indisponibilité simulée');
   });
 });
 
@@ -518,7 +521,7 @@ test('au toucher, suggère les alias puis retrouve un ancien message depuis une 
       await menu.getByRole('option', { name: '@Noémie' }).tap();
       await expect(editor).toHaveValue('Bonjour @Noémie ');
       await editor.pressSequentially('voici le document.');
-      await page.locator('input[aria-label="Fichier à joindre"]').setInputFiles({ name: 'Notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Document de test') });
+      await page.getByRole('form', { name: 'Rédaction du message' }).locator('input[aria-label="Fichier à joindre"]').setInputFiles({ name: 'Notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Document de test') });
       await page.getByRole('button', { name: 'Envoyer', exact: true }).tap();
       const timeline = page.getByRole('log', { name: 'Messages', exact: true });
       await expect(timeline.locator('[data-mention="person"]')).toHaveText('@Noémie');
@@ -602,9 +605,117 @@ test('propose les mentions au clavier et transmet une alerte système après aut
     const url = new URL(page.url());
     url.searchParams.set('notification', String(delivered.notificationId));
     await page.goto(url.toString());
-    const target = page.locator(`[data-message-id="${message.id}"] [data-mention="person"]`);
+    const target = page.getByRole('log', { name: 'Messages', exact: true }).locator(`[data-message-id="${message.id}"] [data-mention="person"]`);
     await expect(target).toHaveText('@Camille');
     await expect(bell).toHaveAccessibleName('Notifications');
     await expect(page).not.toHaveURL(/notification=/);
+  });
+});
+
+test('copie le texte lisible, le code seul et colle à la sélection sans envoyer', async ({ page }) => {
+  await page.addInitScript(() => {
+    let value = '';
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (text: string) => { value = text; },
+      readText: async () => value,
+      write: async ([item]: ClipboardItem[]) => {
+        value = await (await item.getType('text/plain')).text();
+        document.body.dataset.copiedHtml = await (await item.getType('text/html')).text();
+      },
+    } });
+  });
+  await withChat(page, 0, async (_base, _other, db, ctx) => {
+    const { serializeMessage } = await import('../../server/dist/app.js');
+    const content = ['## Synthèse', '**Décision**', '- Un\n- Deux', '| Tâche | Qui |\n| --- | --- |\n| Test | Léa |',
+      '[Guide](https://exemple.test/secret)', '```ts\nconst n = 1;\n```'].join('\n\n');
+    const row = db.insertMessage(db.getBot().id, content);
+    ctx.broadcast({ type: 'message', message: serializeMessage(db, row) });
+    const chat = page.getByRole('log', { name: 'Messages', exact: true });
+    const read = () => page.evaluate(() => navigator.clipboard.readText());
+    await chat.getByRole('button', { name: 'Copier le message' }).click();
+    await expect.poll(read).toContain('• Un\n• Deux');
+    expect(await read()).toContain('Tâche | Qui\nTest | Léa');
+    expect(await read()).toContain('const n = 1;');
+    expect(await read()).not.toMatch(/##|\*\*|secret|Copier|Assistant|Partager/);
+    const html = await page.evaluate(() => document.body.dataset.copiedHtml);
+    if (await page.evaluate(() => typeof ClipboardItem !== 'undefined')) {
+      expect(html).toContain('<strong>Décision</strong>');
+      expect(html).not.toMatch(/secret|button|svg|style=/);
+    }
+    await chat.getByRole('button', { name: 'Copier le code' }).click();
+    await expect.poll(read).toBe('const n = 1;');
+    const input = page.getByRole('textbox', { name: 'Écrire un message' });
+    await input.fill('Début … fin');
+    await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(6, 7));
+    await page.getByRole('button', { name: 'Coller du texte' }).click();
+    await expect(input).toHaveValue('Début const n = 1; fin');
+    await expect(chat.getByRole('article')).toHaveCount(1);
+    expect(db.getMessageById(row.id)?.content).toBe(content);
+  });
+});
+
+test('partage sur WhatsApp après prévisualisation et gère l’annulation du partage natif', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const targets: string[][] = [];
+  const shares: ShareData[] = [];
+  await page.exposeFunction('captureOpen', (...args: string[]) => { targets.push(args); });
+  await page.exposeFunction('captureShare', (data: ShareData) => { shares.push(data); });
+  await page.addInitScript(() => {
+    const mock = window as unknown as { captureOpen: (...args: unknown[]) => void; captureShare: (data: ShareData) => Promise<void> };
+    window.open = (...args) => { mock.captureOpen(...args); return null; };
+    Object.defineProperty(navigator, 'canShare', { value: () => true });
+    Object.defineProperty(navigator, 'share', { value: async (data: ShareData) => {
+      await mock.captureShare(data);
+      throw new DOMException('Annulé', 'AbortError');
+    } });
+  });
+  await withChat(page, 0, async (_base, user, db, ctx) => {
+    const { serializeMessage } = await import('../../server/dist/app.js');
+    const content = 'Bonjour @Camille\n' + longLink;
+    const row = db.insertMessage(user.user.id, content);
+    db.insertFile(user.user.id, row.id, 'privé.txt', 'text/plain', 6, 'prive.txt');
+    ctx.broadcast({ type: 'message', message: serializeMessage(db, row) });
+    const chat = page.getByRole('log', { name: 'Messages', exact: true });
+    const share = chat.getByRole('button', { name: 'Partager le message' });
+    await share.click();
+    const dialog = page.getByRole('dialog', { name: 'Partager le message' });
+    const editor = dialog.getByRole('textbox', { name: 'Texte à partager' });
+    await expect(editor).toHaveValue(content);
+    await dialog.getByRole('button', { name: 'Fermer' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(targets).toEqual([]);
+    expect(shares).toEqual([]);
+    await share.click();
+    const edited = 'Café & réunion #2\nÀ 10h + 5 min';
+    await editor.fill(edited);
+    await dialog.getByRole('button', { name: 'Autres applications' }).click();
+    await expect.poll(() => shares.length).toBe(1);
+    expect(shares).toEqual([{ text: edited }]);
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'WhatsApp', exact: true }).click();
+    await expect.poll(() => targets.length).toBe(1);
+    expect(targets[0]).toEqual(['https://wa.me/?text=' + encodeURIComponent(edited), '_blank', 'noopener,noreferrer']);
+    expect(db.getMessageById(row.id)?.content).toBe(content);
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  });
+});
+
+test('les refus du presse-papiers proposent une copie manuelle et préservent le brouillon', async ({ page }) => {
+  await page.addInitScript(() => {
+    const denied = async () => { throw new DOMException('Refus', 'NotAllowedError'); };
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: denied, readText: denied } });
+  });
+  await withChat(page, 1, async () => {
+    const chat = page.getByRole('log', { name: 'Messages', exact: true });
+    await chat.getByRole('button', { name: 'Copier le message' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Copier manuellement' });
+    await expect(dialog.getByRole('textbox')).toHaveValue('Message historique 1');
+    await dialog.getByRole('button', { name: 'Fermer' }).click();
+    const input = page.getByRole('textbox', { name: 'Écrire un message' });
+    await input.fill('Brouillon');
+    await page.getByRole('button', { name: 'Coller du texte' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Ctrl+V' })).toBeVisible();
+    await expect(input).toHaveValue('Brouillon');
   });
 });

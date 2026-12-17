@@ -71,6 +71,7 @@ export default function useMessageActivity(
   userId: number,
   listRef: RefObject<HTMLDivElement>,
   conversationVisible: boolean,
+  { manageUnread = true } = {},
 ) {
   const [unread, setUnread] = useState<UnreadMessages>({ count: 0, firstId: null });
   const [receipts, setReceipts] = useState<ReadonlyMap<number, MessageReceipt>>(new Map());
@@ -106,6 +107,7 @@ export default function useMessageActivity(
   }), [queue, socket, updateReceipts, userId]);
 
   useEffect(() => {
+    if (!manageUnread) return;
     const request = new AbortController();
     const timer = window.setTimeout(() => {
       void api.messageActivity(request.signal).then((status) => {
@@ -113,7 +115,7 @@ export default function useMessageActivity(
       }).catch(() => {});
     }, batchDelay);
     return () => { request.abort(); window.clearTimeout(timer); };
-  }, [online, revision]);
+  }, [online, revision, manageUnread]);
 
   useEffect(() => { checked.current.clear(); }, [online]);
   useEffect(() => {
@@ -174,6 +176,7 @@ export default function useMessageActivity(
   }, [conversationVisible, listRef, messages, queue]);
 
   useEffect(() => {
+    if (!manageUnread) return;
     const title = document.title;
     const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     const href = icon?.getAttribute('href');
@@ -185,7 +188,7 @@ export default function useMessageActivity(
       document.title = title;
       if (icon && href) icon.setAttribute('href', href);
     };
-  }, [unread.count]);
+  }, [unread.count, manageUnread]);
 
   return { receipts, unread, refreshUnread };
 }

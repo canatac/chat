@@ -27,7 +27,8 @@ export default function CallChatPanel(props: Props) {
   const atEnd = useRef(true);
   const [newMessages, setNewMessages] = useState(false);
   const [documentRequest, setDocumentRequest] = useState<{ nonce: number; file: MessageFile; command: 'ask' | 'resume' }>();
-  const { receipts } = useMessageActivity(props.socket, props.socket?.isOpen() ?? false, props.messages, props.user.id, list, props.visible);
+  // Le fil principal gère déjà le compteur et le titre de l’onglet.
+  const { receipts } = useMessageActivity(props.socket, props.socket?.isOpen() ?? false, props.messages, props.user.id, list, props.visible, { manageUnread: false });
   const bottom = () => { if (list.current) list.current.scrollTop = list.current.scrollHeight; atEnd.current = true; setNewMessages(false); };
   useEffect(() => {
     if (props.visible && atEnd.current) bottom();

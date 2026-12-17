@@ -5,9 +5,11 @@ import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlined';
 import { Avatar, Box, Button, ButtonBase, CircularProgress, Link, Tooltip, Typography } from '@mui/material';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useRef, useState, type ReactNode } from 'react';
 import { api, saveFile } from '../api';
 import { chatColors } from '../theme';
+import { renderedContent } from '../sharing';
+import ContentActions from './ContentActions';
 import type { Mention, Message, MessageFile, MessageReceipt, User } from '../types';
 import MarkdownContent from './MarkdownContent';
 import { isAudioFile } from '../transcription';
@@ -165,11 +167,14 @@ function ReceiptStatus({ receipt }: { receipt?: MessageReceipt }) {
 }
 
 export default function MessageRow({ message, sender, own, groupStart, highlighted, receipt, onUseFile, onOpenMiniApp, onCalendar }: Props) {
+  const body = useRef<HTMLDivElement>(null);
   const time = hours.format(new Date(message.createdAt));
   const isBot = message.user.isBot;
   const author = own ? 'Vous' : isBot ? 'Assistant' : sender.name;
   const files = message.files ?? [];
   const attachmentOnly = files.length === 1 && message.content === '📎 ' + files[0].name;
+  const hasText = !attachmentOnly && !!message.content.trim();
+  const getContent = () => isBot ? renderedContent(body.current, message.content) : { text: message.content };
   const bubbleColor = own ? chatColors.accentSoft : isBot ? assistantBackground : chatColors.surface;
 
   return (
@@ -233,8 +238,8 @@ export default function MessageRow({ message, sender, own, groupStart, highlight
             outlineOffset: 2,
           }}
         >
-          {!attachmentOnly && (isBot
-            ? <MarkdownContent content={message.content} report={files.some((f) => f.artifact === 'report' || f.artifact === 'summary')} />
+          {hasText && (isBot
+            ? <div ref={body}><MarkdownContent content={message.content} report={files.some((f) => f.artifact === 'report' || f.artifact === 'summary')} /></div>
             : <MessageText content={message.content} mentions={message.mentions ?? []} />)}
           {message.apps?.map((app) => <MiniAppCard key={app.id} app={app} onOpen={onOpenMiniApp} />)}
           {message.calendarSuggested && onCalendar && <Button size="small" startIcon={<EventAvailableOutlinedIcon />}
@@ -245,7 +250,10 @@ export default function MessageRow({ message, sender, own, groupStart, highlight
             </Box>
           )}
         </Box>
-        {own && <ReceiptStatus receipt={receipt} />}
+        {(hasText || own) && <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, maxWidth: '100%', flexWrap: 'wrap' }}>
+          {hasText && <ContentActions subject="le message" getContent={getContent} />}
+          {own && <ReceiptStatus receipt={receipt} />}
+        </Box>}
       </Box>
     </Box>
   );

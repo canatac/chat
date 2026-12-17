@@ -248,6 +248,17 @@ test('un CR daté dans le salon réutilise la bonne STT et reste lisible par les
     await chat.getByRole('button', { name: 'Lire le compte rendu', exact: true }).click();
     const reader = page.getByRole('dialog', { name: 'Compte rendu' });
     await checkReport(reader);
+    await reader.getByRole('button', { name: 'Partager le compte rendu' }).click();
+    const preview = page.getByRole('dialog', { name: 'Partager le compte rendu' });
+    const text = await preview.getByRole('textbox', { name: 'Texte à partager' }).inputValue();
+    expect(text).toContain('Revue du projet');
+    expect(text).toContain('Action | Responsable\nTester | Anne');
+    expect(text.endsWith(lastLine)).toBe(true);
+    expect(text).not.toContain('**Décisions**');
+    expect(text.length).toBeGreaterThan(4000);
+    await expect(preview.getByRole('link', { name: 'Ouvrir WhatsApp Web' })).toHaveAttribute('href', 'https://web.whatsapp.com/');
+    await expect(preview.getByRole('button', { name: 'WhatsApp', exact: true })).toHaveCount(0);
+    await preview.getByRole('button', { name: 'Fermer' }).click();
     await reader.getByRole('button', { name: 'Fermer' }).click();
     for (const route of ['/messages', '/messages/around/' + bot.id]) {
       const hidden = await observer.request.get(base + '/api' + route, { headers });
