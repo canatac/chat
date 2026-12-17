@@ -146,6 +146,17 @@ test('la progression suit les secondes traitées, même après un rechargement d
 });
 
 test('un CR daté dans le salon réutilise la bonne STT et reste lisible par les seuls invités', async ({ page, browser }) => {
+  const shares: ShareData[] = [];
+  await page.exposeFunction('captureShare', (data: ShareData) => { shares.push(data); });
+  await page.addInitScript(() => {
+    let value = '';
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (text: string) => { value = text; }, readText: async () => value,
+    } });
+    Object.defineProperty(navigator, 'canShare', { value: () => true });
+    Object.defineProperty(navigator, 'share', { value: (data: ShareData) =>
+      (window as unknown as { captureShare(data: ShareData): Promise<void> }).captureShare(data) });
+  });
   const { DatabaseSync } = await import('node:sqlite');
   const { createServer } = await import('../../server/dist/app.js');
   const { loadConfig } = await import('../../server/dist/config.js');
@@ -245,20 +256,31 @@ test('un CR daté dans le salon réutilise la bonne STT et reste lisible par les
     expect(bot.files[0]).toMatchObject({ artifact: 'report', callId: call.id, sourceFileId: latest.id });
     await page.reload();
     await checkReport(chat);
+    await chat.getByRole('article').filter({ hasText: lastLine }).getByRole('button', { name: 'Partager le message' }).click();
+    const fromChat = page.getByRole('dialog', { name: 'Partager le message' });
+    const chatText = await fromChat.getByRole('textbox', { name: 'Texte à partager' }).inputValue();
+    await fromChat.getByRole('button', { name: 'Fermer' }).click();
     await chat.getByRole('button', { name: 'Lire le compte rendu', exact: true }).click();
     const reader = page.getByRole('dialog', { name: 'Compte rendu' });
     await checkReport(reader);
+    await reader.getByRole('button', { name: 'Copier pour WhatsApp' }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(chatText);
     await reader.getByRole('button', { name: 'Partager le compte rendu' }).click();
     const preview = page.getByRole('dialog', { name: 'Partager le compte rendu' });
     const text = await preview.getByRole('textbox', { name: 'Texte à partager' }).inputValue();
-    expect(text).toContain('Revue du projet');
-    expect(text).toContain('Action | Responsable\nTester | Anne');
+    expect(text).toBe(chatText);
+    expect(text).toContain('*Revue du projet*\n\n*Décisions*\n\n- Accepter la livraison');
+    expect(text).toContain('*Action* : Tester\n*Responsable* : Anne');
     expect(text.endsWith(lastLine)).toBe(true);
-    expect(text).not.toContain('**Décisions**');
+    expect(text).not.toMatch(/```|##|\*\*Décisions\*\*/);
     expect(text.length).toBeGreaterThan(4000);
     await expect(preview.getByRole('link', { name: 'Ouvrir WhatsApp Web' })).toHaveAttribute('href', 'https://web.whatsapp.com/');
     await expect(preview.getByRole('button', { name: 'WhatsApp', exact: true })).toHaveCount(0);
-    await preview.getByRole('button', { name: 'Fermer' }).click();
+    await preview.getByRole('button', { name: 'Copier pour WhatsApp' }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+    await preview.getByRole('button', { name: 'Choisir une application' }).click();
+    await expect.poll(() => shares).toEqual([{ text }]);
+    await expect(preview).toHaveCount(0);
     await reader.getByRole('button', { name: 'Fermer' }).click();
     for (const route of ['/messages', '/messages/around/' + bot.id]) {
       const hidden = await observer.request.get(base + '/api' + route, { headers });
