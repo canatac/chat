@@ -92,7 +92,7 @@ export function callSource(db: DB, attached: FileRow[], lookup: Lookup): FileRow
   const { call, sources } = candidates[0];
   if (!call.ended_at) throw new HttpError(409, 'L’appel est en cours. Attendez la fin de l’enregistrement ou sélectionnez une prise déjà terminée.');
   if (!sources.length) throw new HttpError(404, (target ? 'Cet appel' : 'Le dernier appel')
-    + ' n’a pas d’enregistrement ou de transcription rattaché. Si le texte existe déjà, joignez le fichier TXT à « @assistant Compte rendu ».');
+    + ' n’a pas d’enregistrement ou de transcription rattaché. Si le texte existe déjà, ouvrez son menu dans l’espace documentaire puis « Demander le CR dans le chat ».');
   const options = take === undefined ? sources : sources.filter((s) => s.id === take);
   if (!options.length) throw new HttpError(404, 'Cette prise est introuvable pour cet appel.');
   if (options.length > 1) {

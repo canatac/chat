@@ -39,7 +39,7 @@ interface Recovery {
 export async function recoverTranscript(copy: ImportedCopy, options: Recovery): Promise<FileRow> {
   const { db, config, uploadsDir, userId } = options;
   const failed = () => new HttpError(409, 'Impossible de confirmer que la copie WebM correspond à cet appel. '
-    + 'Vérifiez la transcription dans les documents et joignez le fichier TXT à « @assistant Compte rendu ».');
+    + 'Dans l’espace documentaire, ouvrez le menu de la bonne transcription puis « Demander le CR dans le chat ».');
   if (!options.allowed()) throw new HttpError(403, 'Cette réunion est réservée aux participants invités.');
   const audio = db.getFileById(copy.id);
   if (!audio) throw failed();

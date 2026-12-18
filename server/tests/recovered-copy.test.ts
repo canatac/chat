@@ -85,7 +85,7 @@ test('nom identique et piste différente, import simple, TXT isolé et suppressi
   const audio = upload(tone(320));
   transcript(audio.id, userId);
   assert.deepEqual(copies(), []);
-  assert.throws(() => lookup(), /joignez le fichier TXT/);
+  assert.throws(() => lookup(), /Demander le CR dans le chat/);
   const text = transcript(audio.id);
   await assert.rejects(recoverTranscript(copies()[0], options), /Impossible de confirmer/);
   assert.equal(db.getFileById(text.id)?.call_id, null);

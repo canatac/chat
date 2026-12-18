@@ -1,5 +1,6 @@
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CloseIcon from '@mui/icons-material/Close';
 import CreateNewFolderOutlinedIcon from '@mui/icons-material/CreateNewFolderOutlined';
@@ -75,6 +76,7 @@ import DocumentAnalysis from './DocumentAnalysis';
 interface Props {
   open: boolean;
   onClose: () => void;
+  onRequestReport: (file: FileItem) => void;
   socket: ChatSocket | null;
 }
 
@@ -141,7 +143,7 @@ const headerActionStyle = {
 const horizontalPadding = { xs: 2, sm: 3.25 };
 const preparedDialogProps = { fullWidth: true, maxWidth: 'xs' as const };
 
-export default function DocDrawer({ open, onClose, socket }: Props) {
+export default function DocDrawer({ open, onClose, onRequestReport, socket }: Props) {
   const wide = useMediaQuery(useTheme().breakpoints.up('md'));
   const [folders, setFolders] = useState<Folder[]>([]);
   const [listing, setListing] = useState<FileListing | null>(null);
@@ -1052,6 +1054,12 @@ export default function DocDrawer({ open, onClose, socket }: Props) {
             {menuTarget.item.artifact === 'transcript' && (
               <MenuItem onClick={() => { setMenu(null); setReading({ file: menuTarget.item }); }}>
                 <ListItemIcon><DescriptionIcon fontSize="small" /></ListItemIcon>Lire la transcription
+              </MenuItem>
+            )}
+            {!menuTarget.item.callId && (menuTarget.item.artifact === 'transcript' ||
+              (!menuTarget.item.artifact && /transcription.*\.txt$/i.test(menuTarget.item.name))) && (
+              <MenuItem onClick={() => { setMenu(null); onClose(); onRequestReport(menuTarget.item); }}>
+                <ListItemIcon><ChatBubbleOutlineIcon fontSize="small" /></ListItemIcon>Demander le CR dans le chat
               </MenuItem>
             )}
             {isAudioFile(menuTarget.item) && (

@@ -10,7 +10,7 @@ import CallDialog from './components/CallDialog';
 import CallChatPanel from './components/CallChatPanel';
 import MiniAppsDialog from './components/MiniAppsDialog';
 import { localDateTime } from './agenda-time';
-import ChatComposer from './components/ChatComposer';
+import ChatComposer, { type DocumentRequest } from './components/ChatComposer';
 import ChatHeader, { NotificationBell, type ConnectionStatus } from './components/ChatHeader';
 import { TranscriptionProvider } from './components/TranscriptionProgress';
 import DocDrawer from './components/DocDrawer';
@@ -21,7 +21,7 @@ import NotificationsDrawer from './components/NotificationsDrawer';
 import SecurityControls from './components/SecurityControls';
 import { mentionLabel } from './systemNotifications';
 import { chatColors } from './theme';
-import type { AgendaAssistantResponse, CallInfo, ConversationActivity, Meeting, MeetingArtifact, MentionNotification, Message, MessageFile, Room, User } from './types';
+import type { AgendaAssistantResponse, CallInfo, ConversationActivity, Meeting, MeetingArtifact, MentionNotification, Message, Room, User } from './types';
 import useMentionNotifications from './useMentionNotifications';
 import { useFileNotices } from './useFileNotices';
 import { FileToast } from './components/FileNotifications';
@@ -148,7 +148,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
   useEffect(() => {
     if (security.review && window.document.fullscreenElement && window.document.exitFullscreen) void window.document.exitFullscreen().catch(() => {});
   }, [security.review?.id]);
-  const [documentRequest, setDocumentRequest] = useState<{ nonce: number; file: MessageFile; command: 'ask' | 'resume' }>();
+  const [documentRequest, setDocumentRequest] = useState<DocumentRequest>();
 
   useEffect(() => {
     const request = new AbortController();
@@ -601,7 +601,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
                         receipt={receipts.get(message.id)}
                         onOpenMiniApp={openMiniApp}
                         onCalendar={openCalendar}
-                        onUseFile={(file, command) => setDocumentRequest((previous) => ({ nonce: (previous?.nonce ?? 0) + 1, file, command }))}
+                        onUseFile={(file, command) => setDocumentRequest({ file, command })}
                       />
                     </Fragment>
                   );
@@ -683,7 +683,8 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
         </Snackbar>
       )}
 
-      <DocDrawer open={docOpen} onClose={() => setDocOpen(false)} socket={socket} />
+      <DocDrawer open={docOpen} onClose={() => setDocOpen(false)} socket={socket}
+        onRequestReport={(file) => setDocumentRequest({ file, command: 'cr' })} />
       <AgendaDrawer open={agendaOpen} onClose={() => setAgendaOpen(false)} users={users} ownId={user.id} canInviteContacts={canInviteContacts}
         onShowMessage={(id) => { setAgendaOpen(false); void showMessage(id).then((found) => { if (!found) setUnreadError(true); }).catch(() => setUnreadError(true)); }}
         onCall={openMeetingCall} onRead={setDocument}

@@ -104,6 +104,68 @@ test('« Compte-rendu du jour #14 » retrouve le WebM de secours déjà transcri
   }
 });
 
+test('sans les segments, choisir le TXT dans les documents prépare une demande sans envoi automatique', async ({ page }) => {
+  const { createServer } = await import('../../server/dist/app.js');
+  const { loadConfig } = await import('../../server/dist/config.js');
+  const { DB } = await import('../../server/dist/db.js');
+  const { hashPassword } = await import('../../server/dist/auth.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-choose-text-'));
+  const db = new DB(root);
+  const password = 'password1234';
+  const user = db.createUser('Anne', hashPassword(password));
+  db.endCall(db.startCall(user.id, 'Revue').id);
+  const text = 'Dernière décision de la réunion. Nous avons décidé de tester la modification sur un poste avant le déploiement.';
+  fs.mkdirSync(path.join(root, 'uploads'));
+  fs.writeFileSync(path.join(root, 'uploads', 'texte.txt'), text);
+  const doc = db.insertFile(db.getBot().id, null, 'Transcription sans lien.txt', 'text/plain', Buffer.byteLength(text),
+    'texte.txt', null, null, 'transcript');
+  db.close();
+  const prompts: string[] = [];
+  const provider = createProvider(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    prompts.push(JSON.parse(body).messages[0].content);
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'Un seul poste pour le premier test.' } }] }));
+  });
+  await new Promise<void>((done) => provider.listen(0, '127.0.0.1', done));
+  const ctx = createServer(loadConfig({ JWT_SECRET: 'mock-e2e-choose-text', FILE_STORAGE_MIN_FREE_MB: '0',
+    LLM_BASE_URL: 'http://127.0.0.1:' + (provider.address() as AddressInfo).port, LLM_MODEL: 'mock' }), root, () => ({
+    health: async () => ({ status: 'ok', agent: 'linguard', version: 'test', api: 'v1' }),
+    analyze: async (texts: string[]) => ({ texts: texts.map(() => []), model_errors: [] }),
+  }));
+  try {
+    await new Promise<void>((done) => ctx.server.listen(0, '127.0.0.1', done));
+    const base = 'http://127.0.0.1:' + (ctx.server.address() as AddressInfo).port;
+    const login = await page.request.post(base + '/api/auth/login', { data: { name: 'Anne', password } });
+    const { token } = await login.json();
+    await page.addInitScript((value) => localStorage.setItem('chat.token', value), token);
+    await page.goto(base);
+    await expect(page.getByRole('status').getByText('Connecté', { exact: true })).toBeVisible();
+    const editor = page.getByRole('textbox', { name: 'Écrire un message' });
+    const send = page.getByRole('button', { name: 'Envoyer', exact: true });
+    await editor.fill('@assistant CR appel #1');
+    await send.click();
+    await expect(page.getByRole('log').getByText(/Demander le CR dans le chat/)).toBeVisible();
+    await page.getByRole('button', { name: 'Espace documentaire', exact: true }).click();
+    await page.getByRole('button', { name: 'Actions du fichier Transcription sans lien.txt' }).click();
+    await page.getByRole('menuitem', { name: 'Demander le CR dans le chat' }).click();
+    await expect(editor).toHaveValue('@assistant Compte rendu');
+    await expect(page.getByText(/visibles par le salon après envoi/)).toBeVisible();
+    expect(prompts).toEqual([]);
+    await send.click();
+    await expect(page.getByRole('log').getByText('Un seul poste pour le premier test.', { exact: true })).toBeVisible();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain(text);
+    expect(ctx.db.getFileById(doc.id)?.call_id).toBeNull();
+    const history = await (await page.request.get(base + '/api/messages', { headers: { Authorization: 'Bearer ' + token } })).json();
+    expect(history.messages.at(-2).files[0].id).toBe(doc.id);
+    expect(history.messages.at(-1).files[0].sourceFileId).toBe(doc.id);
+  } finally {
+    await ctx.close(); provider.close(); fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('le chat permet de reprendre la transcription et de lire le compte rendu jusqu’à la dernière ligne', async ({ page }) => {
   const { createServer } = await import('../../server/dist/app.js');
   const { loadConfig } = await import('../../server/dist/config.js');
