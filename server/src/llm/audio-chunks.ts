@@ -25,8 +25,12 @@ export async function inspectAudio(file: string, signal?: AbortSignal) {
 // y compris le dernier fragment, sans recherche temporelle entre deux morceaux.
 // Une seule fenêtre PCM réutilisée (moins de 20 Mio), freinée par le consommateur.
 export async function* audioChunks(file: string, seconds: number): AsyncGenerator<Buffer> {
+  // Les horodatages de WebM assemblés peuvent se chevaucher entre deux prises.
+  // Dater la sortie PCM selon les échantillons réellement décodés, comme au secours.
+  // Ni compensation des trous par du silence ni abandon de paquets audio.
   const decoder = spawn('ffmpeg', ['-nostdin', '-v', 'error', '-xerror', '-threads', '1', ...localMediaArgs,
-    '-i', file, '-map', '0:a:0', '-vn', '-threads', '1', ...pcmArgs, 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    '-i', file, '-map', '0:a:0', '-vn', '-threads', '1', '-af', 'aresample=16000,asetpts=N/SR/TB',
+    ...pcmArgs, 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] });
   // WebM endommagé : ffmpeg peut signaler une fin prématurée et quitter avec le code 0.
   let decodeError = false;
   decoder.stderr.on('data', () => { decodeError = true; });
