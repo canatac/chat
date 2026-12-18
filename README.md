@@ -1,3 +1,5 @@
+**Suivi des fichiers dans la cloche** — [Voir la progression, retrouver le résultat et relancer une transcription WebM](docs/tickets/CHAT-CALL-005.md).
+
 **Enregistrement introuvable** — [Récupérer les segments reçus et vérifier la durée sans redémarrage](docs/tickets/CHAT-CALL-004.md).
 
 **Copier et partager** — [Messages, comptes rendus, WhatsApp et partage depuis le téléphone](docs/chatroom-copier-partager.md).
