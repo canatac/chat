@@ -290,6 +290,29 @@ test('WebM léger sans durée, dernière partie courte, durée STT incomplète e
   });
 });
 
+test('WebM assemblé sans durée, horodatages répétés et fin courte, toutes les secondes sont transcrites', { skip: !ffmpegAvailable() }, async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stt-timestamps-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'secours.webm');
+  const data = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=340:duration=66.375',
+    '-af', 'asetpts=floor(PTS/4000)*4000', '-c:a', 'libopus', '-b:a', '32k', '-f', 'webm', 'pipe:1']);
+  fs.writeFileSync(file, data);
+  await withMockStt((req, res, calls) => {
+    req.resume();
+    res.end('passage ' + calls.n);
+  }, async (base) => {
+    const progress: SttProgress[] = [];
+    const result = await transcribeFile(sttCfg(base, { STT_CHUNK_MINUTES: '1' }), file, 'secours.webm', 'audio/webm', p => progress.push(p));
+    const processing = progress.find(p => p.phase === 'processing');
+    assert.equal(processing?.totalSegments, 2);
+    assert.ok(Math.abs(processing!.totalSeconds! - 66.375) < 0.1);
+    assert.equal(result.text, 'passage 1\n\npassage 2');
+    assert.ok(Math.abs(result.durationSeconds! - 66.375) < 0.02);
+    assert.deepEqual(fs.readFileSync(file), data);
+  });
+});
+
 test('une fin WebM prématurée signalée par le décodeur ne crée pas de transcription', { skip: !ffmpegAvailable() }, async (t) => {
   const { execFileSync } = await import('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stt-damaged-'));

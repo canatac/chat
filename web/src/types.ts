@@ -201,6 +201,18 @@ export interface NotificationPage {
   nextBefore: number | null;
 }
 
+export interface FileNotice {
+  id: number;
+  fileId: number | null;
+  callId: number | null;
+  name: string;
+  state: 'running' | 'done' | 'failed';
+  stage: 'added' | 'queued' | 'analysis' | 'upload' | 'assembly' | 'transcription' | 'report' | 'summary';
+  updatedAt: number;
+  readAt: number | null;
+  result: MeetingArtifact | null;
+}
+
 export interface FileItem {
   callId?: number | null;
   sourceFileId?: number | null;
@@ -299,6 +311,19 @@ export interface CallRecording {
   id: string;
   startedBy: CallParticipant;
   startedAt: number;
+}
+
+export interface RecentRecording {
+  callId: number;
+  title: string;
+  meetingId: number | null;
+  createdAt: number;
+  owner: string;
+  segments: number;
+  bytes: number;
+  state: 'ready' | 'pending' | 'assembling' | 'missing';
+  file: { id: number; name: string; size: number } | null;
+  copyId: string | null;
 }
 
 export interface CallInfo {

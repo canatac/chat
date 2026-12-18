@@ -11,7 +11,7 @@ import CallChatPanel from './components/CallChatPanel';
 import MiniAppsDialog from './components/MiniAppsDialog';
 import { localDateTime } from './agenda-time';
 import ChatComposer from './components/ChatComposer';
-import ChatHeader, { type ConnectionStatus } from './components/ChatHeader';
+import ChatHeader, { NotificationBell, type ConnectionStatus } from './components/ChatHeader';
 import { TranscriptionProvider } from './components/TranscriptionProgress';
 import DocDrawer from './components/DocDrawer';
 import MeetingDocumentDialog from './components/MeetingDocumentDialog';
@@ -23,6 +23,8 @@ import { mentionLabel } from './systemNotifications';
 import { chatColors } from './theme';
 import type { AgendaAssistantResponse, CallInfo, ConversationActivity, Meeting, MeetingArtifact, MentionNotification, Message, MessageFile, Room, User } from './types';
 import useMentionNotifications from './useMentionNotifications';
+import { useFileNotices } from './useFileNotices';
+import { FileToast } from './components/FileNotifications';
 import useMessageActivity from './useMessageActivity';
 import useCallRingtone from './useCallRingtone';
 import useSecurity from './useSecurity';
@@ -114,6 +116,19 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
   const [openingUnread, setOpeningUnread] = useState(false);
   const [unreadError, setUnreadError] = useState(false);
   const feed = useMentionNotifications(socket, connection === 'online', room, user.id);
+  const files = useFileNotices(socket, connection === 'online');
+  function openNotifications() {
+    if (window.document.fullscreenElement) void window.document.exitFullscreen().catch(() => {});
+    setNotificationError(null);
+    setNotificationsOpen(true);
+    feed.dismissToast();
+    files.clearAlerts();
+    void feed.load();
+    files.load();
+  }
+  useEffect(() => {
+    if (notificationsOpen && files.toast) files.clearAlerts();
+  }, [notificationsOpen, files.toast, files.clearAlerts]);
   const ringtone = useCallRingtone(socket, user.id, room.id);
   const security = useSecurity(socket, connection === 'online');
   const [securityOpen, setSecurityOpen] = useState(false);
@@ -420,6 +435,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
     try {
       if (!await showMessage(item.messageId)) return;
       setNotificationsOpen(false);
+      setCallOpen(false);
       dismissToast();
       if (!item.readAt) void read({ id: item.id });
     } catch {
@@ -495,7 +511,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
         hasCall={Boolean(call)}
         pendingInvitations={pendingInvitations}
         agendaOpen={agendaOpen}
-        unreadNotifications={feed.page.unread}
+        unreadNotifications={feed.page.unread + files.count}
         notificationsOpen={notificationsOpen}
         ringtoneActive={ringtone.enabled && ringtone.ready}
         onRingtoneToggle={ringtone.toggle}
@@ -504,7 +520,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
         onAgenda={() => setAgendaOpen(true)}
         onDocuments={() => setDocOpen(true)}
         onMiniApps={() => { setMiniAppId(undefined); setMiniAppsOpen(true); }}
-        onNotifications={() => { setNotificationError(null); setNotificationsOpen(true); dismissToast(); void feed.load(); }}
+        onNotifications={openNotifications}
         onAdmin={onAdmin}
         onStats={() => setStatsOpen(true)}
         onSecurity={() => setSecurityOpen(true)}
@@ -645,7 +661,10 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
       </Snackbar>
 
       <NotificationsDrawer open={notificationsOpen} onClose={() => setNotificationsOpen(false)} feed={feed}
+        files={files} onReadFile={file => { setNotificationsOpen(false); setDocument(file); }}
         opening={openingNotification} openError={notificationError} onOpenMessage={(item) => void openNotification(item)} />
+      {!notificationsOpen && !feed.toast && !agendaOpen && calendarMessage === undefined && !document &&
+        <FileToast feed={files} onOpen={openNotifications} />}
       {feed.toast && (
         <Snackbar key={feed.toast.id} open={!notificationsOpen && calendarMessage === undefined && !agendaOpen} autoHideDuration={5500} onClose={dismissToast}
           anchorOrigin={{ horizontal: 'right', vertical: 'top' }} sx={{ mt: { xs: 7, sm: 8 } }}>
@@ -679,6 +698,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
       {(user.role === 'admin' || user.role === 'superadmin') && <AdminDialog open={statsOpen} onClose={() => setStatsOpen(false)} />}
       <CallDialog
         open={callOpen}
+        bell={<NotificationBell unreadNotifications={feed.page.unread + files.count} notificationsOpen={notificationsOpen} onNotifications={openNotifications} />}
         onClose={() => setCallOpen(false)}
         user={user}
         users={users}

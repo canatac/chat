@@ -3,7 +3,9 @@ import NotificationsNoneRoundedIcon from '@mui/icons-material/NotificationsNoneR
 import { Alert, Box, Button, CircularProgress, Drawer, IconButton, List, ListItem, ListItemButton, Typography } from '@mui/material';
 import { mentionLabel } from '../systemNotifications';
 import { chatColors } from '../theme';
-import type { MentionNotification } from '../types';
+import type { MeetingArtifact, MentionNotification } from '../types';
+import type { FileFeed } from '../useFileNotices';
+import FileNotifications from './FileNotifications';
 import type useMentionNotifications from '../useMentionNotifications';
 
 const time = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
@@ -12,18 +14,25 @@ interface Props {
   open: boolean;
   onClose: () => void;
   feed: ReturnType<typeof useMentionNotifications>;
+  files: FileFeed;
+  onReadFile: (file: MeetingArtifact) => void;
   opening: number | null;
   openError: string | null;
   onOpenMessage: (item: MentionNotification) => void;
 }
 
-export default function NotificationsDrawer({ open, onClose, feed, opening, openError, onOpenMessage }: Props) {
+export default function NotificationsDrawer({ open, onClose, feed, files, onReadFile, opening, openError, onOpenMessage }: Props) {
   const { page, loading, error, read, load, systemSupported, systemEnabled, systemPending, systemError, toggleSystem } = feed;
   const latestId = page.notifications[0]?.id;
+  const count = page.unread + files.count;
+  function readAll() {
+    if (latestId && page.unread) void read({ through: latestId });
+    if (files.readable.length) void files.read(files.readable);
+  }
   const actionStyle = { textTransform: 'none', fontWeight: 700, minHeight: 42 } as const;
 
   return (
-    <Drawer anchor="right" open={open} onClose={onClose} slotProps={{ paper: {
+    <Drawer anchor="right" sx={{ zIndex: theme => theme.zIndex.modal + 1 }} open={open} onClose={onClose} slotProps={{ paper: {
       role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'chat-notifications-title',
       sx: { width: 'min(100%, 420px)', bgcolor: chatColors.background, color: chatColors.ink },
     } }}>
@@ -37,8 +46,8 @@ export default function NotificationsDrawer({ open, onClose, feed, opening, open
         </IconButton>
       </Box>
       <Box sx={{ minHeight: 45, px: 2, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1, borderBottom: '1px solid ' + chatColors.border }}>
-        <Typography variant="caption" sx={{ color: chatColors.muted, fontWeight: 650 }}>{page.unread} non lue{page.unread === 1 ? '' : 's'}</Typography>
-        <Button size="small" disabled={!latestId || !page.unread || loading} onClick={() => { if (latestId) void read({ through: latestId }); }} sx={actionStyle}>
+        <Typography variant="caption" sx={{ color: chatColors.muted, fontWeight: 650 }}>{count} non lue{count === 1 ? '' : 's'}</Typography>
+        <Button size="small" disabled={(!page.unread && !files.readable.length) || loading} onClick={readAll} sx={actionStyle}>
           Tout marquer comme lu
         </Button>
       </Box>
@@ -48,7 +57,8 @@ export default function NotificationsDrawer({ open, onClose, feed, opening, open
             {openError ?? error}
           </Alert>
         )}
-        {!page.notifications.length && (
+        <FileNotifications feed={files} onRead={onReadFile} />
+        {!page.notifications.length && !files.items.length && !files.error && (
           <Box sx={{ py: 4, textAlign: 'center', color: chatColors.muted }}>
             {loading ? <CircularProgress aria-label="Chargement des notifications" size={24} /> : <Typography variant="body2">Aucune notification.</Typography>}
           </Box>

@@ -1,6 +1,6 @@
 import type { AdminStats, CallInfo, DocumentIds, FileEvent, FileFilters, FileItem, FileSort, Folder, Mention, MentionNotification, Message, MessageFile, MoveConflict, MoveDecision, NotificationPage, Room, RoomInvitation, RoomMember, RoomSession, User } from './types';
-import type { AgendaAssistantResponse, Meeting, MeetingInput, MeetingResponse } from './types';
-import type { MessageReceipt, UnreadMessages } from './types';
+import type { AgendaAssistantResponse, Meeting, MeetingInput, MeetingResponse, RecentRecording } from './types';
+import type { FileNotice, MessageReceipt, UnreadMessages } from './types';
 import type { SecurityPolicy, SecurityState } from './types';
 import type { DocumentServiceHealth } from './types';
 import type { MiniAppSummary, MiniAppDetail, MiniAppAnswers } from './types';
@@ -223,6 +223,10 @@ export const api = {
     req<{ message: Message }>('/api/messages', { method: 'POST', body: JSON.stringify({ content, ...(mentions.length ? { mentions } : {}), ...(fileIds.length ? { fileIds } : {}) }) }),
   notifications: (before?: number, signal?: AbortSignal) =>
     req<NotificationPage>('/api/notifications' + (before === undefined ? '' : '?before=' + before), { signal }),
+  fileNotifications: (signal: AbortSignal) =>
+    req<{ items: FileNotice[] }>('/api/file-notifications', { signal, cache: 'no-store' }),
+  readFileNotifications: (ids: number[]) =>
+    req<{ ok: boolean }>('/api/file-notifications/read', { method: 'PATCH', body: JSON.stringify({ ids }) }),
   notification: (id: number, signal?: AbortSignal) =>
     req<{ notification: MentionNotification }>('/api/notifications/' + id, { signal }),
   readNotifications: (selection: { id: number } | { through: number }) =>
@@ -299,6 +303,20 @@ export const api = {
     },
   },
   calls: {
+    recentRecordings: (signal?: AbortSignal) =>
+      req<{ recordings: RecentRecording[] }>('/api/calls/recordings/recent', { signal }),
+    downloadCopy: async (callId: number, id: string, segments: number) => {
+      const res = await fetch(`/api/calls/${callId}/recording/${encodeURIComponent(id)}/copy`, {
+        method: 'POST', headers: { ...sessionHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ segments }), signal: AbortSignal.timeout(900_000),
+      });
+      if (!res.ok) {
+        const detail = await res.json().catch(() => null);
+        throw new Error(detail?.error || 'Impossible de récupérer la copie.');
+      }
+      const name = /filename="?([\w.-]+)/i.exec(res.headers.get('Content-Disposition') ?? '')?.[1];
+      saveBlob(await res.blob(), name ?? 'appel-' + callId + '-copie.audio');
+    },
     active: () => req<{ call: CallInfo | null }>('/api/calls/active'),
     start: (title: string, meetingId?: number) =>
       req<{ call: CallInfo }>('/api/calls/start', { method: 'POST', body: JSON.stringify({ title, meetingId }) }),

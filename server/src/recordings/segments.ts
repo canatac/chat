@@ -106,7 +106,7 @@ export class RecordingSegments {
     }
   }
 
-  async assemble(recording: RecordingRow, count: number) {
+  async assemble(recording: RecordingRow, count: number, mode: 'final' | 'copy' = 'final') {
     if (this.locks.has(recording.id)) throw new DocumentError(409, 'Un envoi est encore en cours pour cette prise.');
     const segments = this.db.recordingSegments.list(recording.id);
     if (!count || segments.length !== count || segments.some((s, i) => s.idx !== i)) throw new DocumentError(409, 'Des segments audio manquent ; relancer l’envoi avant de finaliser.');
@@ -114,8 +114,15 @@ export class RecordingSegments {
     if (segments.some((s) => s.mime.split(';')[0] !== firstMime.split(';')[0])) throw new DocumentError(422, 'Les segments audio doivent conserver le même format.');
     const size = segments.reduce((n, s) => n + s.size, 0);
     const ext = audioExtension(firstMime);
-    if (segments.length === 1) return { path: segments[0].path, size, mime: firstMime, ext };
-    this.locks.add(recording.id);
+    for (const segment of segments) {
+      const info = fs.lstatSync(path.join(this.uploadsDir, segment.path), { throwIfNoEntry: false });
+      if (!info?.isFile() || info.size !== segment.size) {
+        throw new DocumentError(422, 'Segment audio ' + (segment.idx + 1) + ' absent ou incomplet. Les autres segments sont conservés.');
+      }
+    }
+    if (segments.length === 1) return { path: segments[0].path, size, mime: firstMime, ext, temporary: false };
+    // Une copie provisoire ne doit jamais bloquer l’arrivée de la fin de l’appel.
+    if (mode === 'final') this.locks.add(recording.id);
     const filename = `recording-${randomUUID()}.${ext}`;
     const output = path.join(this.uploadsDir, filename);
     const list = path.join(this.uploadsDir, `concat-${randomUUID()}.txt`);
@@ -126,13 +133,16 @@ export class RecordingSegments {
         release = this.config.fileResources!.writer(limit);
         // Tous les noms sont générés par le serveur et restent dans uploadsDir.
         fs.writeFileSync(list, segments.map((s) => `file '${s.path}'`).join('\n') + '\n', { flag: 'wx' });
-        await new Promise<void>((resolve, reject) => execFile('ffmpeg', ['-v', 'error', '-threads', '1', '-f', 'concat', '-safe', '1', '-i', list,
+        // Un flux WAV sans taille finale dans l’en-tête est accepté par FFmpeg sauf avec -xerror.
+        await new Promise<void>((resolve, reject) => execFile('ffmpeg', ['-nostdin', '-v', 'error', ...(ext === 'wav' ? [] : ['-xerror']), '-threads', '1',
+          '-protocol_whitelist', 'file', '-format_whitelist', 'concat,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,ogg,wav,flac,aac',
+          '-f', 'concat', '-safe', '1', '-i', list,
           '-map', '0:a:0', '-vn', '-c:a', 'copy', '-fs', String(limit), '-y', output], { timeout: 900_000, maxBuffer: 64 * 1024 }, (error) => error ? reject(new DocumentError(422, 'Assemblage audio impossible. Les segments sont conservés ; réessayer l’envoi.')) : resolve()));
         if (fs.statSync(output).size >= limit) throw new DocumentError(413, 'Assemblage audio trop volumineux. Les segments sont conservés.');
       });
-      return { path: filename, size: fs.statSync(output).size, mime: firstMime, ext };
+      return { path: filename, size: fs.statSync(output).size, mime: firstMime, ext, temporary: mode === 'copy' };
     } catch (error) { fs.rmSync(output, { force: true }); throw error; }
-    finally { fs.rmSync(list, { force: true }); release?.(); this.locks.delete(recording.id); }
+    finally { fs.rmSync(list, { force: true }); release?.(); if (mode === 'final') this.locks.delete(recording.id); }
   }
 
   removeSources(id: string, keep: string): void {

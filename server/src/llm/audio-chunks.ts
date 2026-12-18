@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { promisify } from 'node:util';
+import { createInterface } from 'node:readline';
 import { DocumentError } from '../documents/limits.js';
 
 // N’autoriser ni liste de lecture, ni URL distante pour les médias fournis par un utilisateur.
@@ -21,12 +22,38 @@ export async function inspectAudio(file: string, signal?: AbortSignal) {
   return Number.isFinite(duration) && duration > 0 ? duration : null;
 }
 
-// L’en-tête du conteneur ne sert qu’à estimer la progression. On lit jusqu’à EOF,
+// Certains WebM produits en flux n’ont pas de durée dans l’en-tête. Additionner
+// la durée des paquets sans décoder une seconde fois ni charger la liste en mémoire.
+export async function estimatePacketSeconds(file: string) {
+  const probe = spawn('ffprobe', ['-v', 'error', ...localMediaArgs, '-select_streams', 'a:0',
+    '-show_entries', 'packet=duration_time', '-of', 'csv=p=0', file],
+    { timeout: 20_000, stdio: ['ignore', 'pipe', 'ignore'] });
+  const finished = new Promise<boolean>(resolve => {
+    probe.once('error', () => resolve(false));
+    probe.once('close', code => resolve(code === 0));
+  });
+  let total = 0;
+  let unknown = false;
+  const lines = createInterface({ input: probe.stdout });
+  lines.on('line', line => {
+    if (!line) return;
+    const seconds = Number(line.split(',', 1)[0]);
+    if (Number.isFinite(seconds) && seconds > 0) total += seconds;
+    else unknown = true;
+  });
+  return await finished && total && !unknown ? total : null;
+}
+
+// La durée ne sert qu’à estimer la progression. On lit jusqu’à EOF,
 // y compris le dernier fragment, sans recherche temporelle entre deux morceaux.
 // Une seule fenêtre PCM réutilisée (moins de 20 Mio), freinée par le consommateur.
 export async function* audioChunks(file: string, seconds: number): AsyncGenerator<Buffer> {
+  // Les horodatages de WebM assemblés peuvent se chevaucher entre deux prises.
+  // Dater la sortie PCM selon les échantillons réellement décodés, comme au secours.
+  // Ni compensation des trous par du silence ni abandon de paquets audio.
   const decoder = spawn('ffmpeg', ['-nostdin', '-v', 'error', '-xerror', '-threads', '1', ...localMediaArgs,
-    '-i', file, '-map', '0:a:0', '-vn', '-threads', '1', ...pcmArgs, 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    '-i', file, '-map', '0:a:0', '-vn', '-threads', '1', '-af', 'aresample=16000,asetpts=N/SR/TB',
+    ...pcmArgs, 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] });
   // WebM endommagé : ffmpeg peut signaler une fin prématurée et quitter avec le code 0.
   let decodeError = false;
   decoder.stderr.on('data', () => { decodeError = true; });
