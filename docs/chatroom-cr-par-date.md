@@ -6,6 +6,8 @@ Dans le salon de l’appel, écrivez par exemple **@assistant Fais le compte-ren
 
 | Message | Sélection |
 | --- | --- |
+| `@assistant Compte-rendu du jour #14` | Appel n° 14 s’il a commencé aujourd’hui dans le fuseau du salon |
+| `@assistant CR appel #14` | Même appel, quel que soit le jour de la demande |
 | `@assistant CR du call d’hier` | Jour précédent à la date du message |
 | `@assistant CR du 16 décembre 2026` | Jour indiqué |
 | `@assistant CR du call du 16/12/2026 à 14h30` | Heure de début à la minute près |
@@ -24,6 +26,14 @@ Les numéros du tableau sont des exemples. Utilisez ceux que le chat vous propos
 - La recherche porte sur les enregistrements et les transcriptions rattachés à l’appel dans la base du salon. Un TXT importé indépendamment peut être joint explicitement. Un fichier portant un nom semblable ne suffit pas à prouver ce rattachement.
 - Le texte est soumis aux contrôles LinGuard et au traitement existant des réunions longues. La génération du compte rendu utilise le modèle configuré. Elle ne reconstitue pas les passages absents de la transcription.
 - Pour un appel planifié, les droits de la réunion sont vérifiés avant la sélection, la restitution du texte et le téléchargement. Le message référence le rapport, ce qui évite de recopier le texte dans l’historique transmis au modèle. Supprimer le rapport retire aussi son contenu des prochains chargements de la conversation.
+
+## Après réimportation d’une copie de secours
+
+Quand la transcription existe déjà, envoyez directement `@assistant CR appel #14` en remplaçant 14 par le numéro de l’appel. Gardez le WebM, le TXT et les segments du serveur. La recherche fonctionne aussi pour les fichiers importés avant la mise à jour. Si le jour indiqué ne correspond pas au numéro, l’assistant vous propose de refaire la demande avec le numéro seul.
+
+En l’absence de document déjà rattaché, le serveur recherche la copie de secours transcrite et vérifie sa piste audio avec les segments du salon. La vérification est locale. La génération du compte rendu utilise la dernière transcription et le modèle de langage configuré. Elle ne relance pas le service de transcription.
+
+Si la copie ne peut pas être vérifiée, ouvrez **Espace documentaire**, puis le menu du TXT et **Demander le CR dans le chat**. Vérifiez le fichier et les destinataires avant de cliquer sur **Envoyer**. Ce choix partage la transcription et le rapport avec les membres du salon. Il ne crée aucun lien avec l’appel. [Détails et recette de CHAT-CALL-006](tickets/CHAT-CALL-006.md).
 
 ## Lire un compte rendu existant
 
@@ -45,7 +55,8 @@ Attendez la fin des appels, des envois et des traitements STT ou IA. Le service 
   git rev-parse --short HEAD
   git switch master
   git pull --ff-only origin master
-  test -f web/src/reportMarkdown.ts
+  test -f server/src/recordings/recovered-copy.ts
+  grep -q 'Demander le CR dans le chat' web/src/components/DocDrawer.tsx
   docker compose up -d --no-deps --build chat
   docker compose ps chat
   docker compose logs --tail=80 chat
