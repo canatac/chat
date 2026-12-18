@@ -27,6 +27,7 @@ import {
   Switch,
   IconButton,
   Link,
+  Snackbar,
   TextField,
   Tooltip,
   Typography,
@@ -42,6 +43,7 @@ import MeetingParticipantsDialog from './MeetingParticipantsDialog';
 import { CallAudioPlayback, type PeerAudioIssue } from '../callAudioPlayback';
 import { callCapabilities, mediaError as normalizeMediaError, requireCallSupport } from '../callCapabilities';
 import RemoteCallAudio from './RemoteCallAudio';
+import RecentRecordings from './RecentRecordings';
 
 interface Props {
   open: boolean;
@@ -115,6 +117,13 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
   const differentCall = !!(requestedMeeting && call && requestedMeeting.id !== call.meetingId);
   const visibleCall = differentCall ? null : call;
   const canUse = !meetingId || meeting?.canEnter;
+
+  useEffect(() => {
+    if (!uploadRef.current || recStatus === 'idle' || recStatus === 'done') return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [recStatus]);
 
   useEffect(() => {
     if (!open || !meetingId) return;
@@ -205,6 +214,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
 
   const completeUpload = useCallback(async (upload: RecordingUpload) => {
     setRecStatus('uploading');
+    setError(null);
     try {
       const result = await upload.finish();
       setRecStatus('done'); setError(null);
@@ -213,7 +223,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
         : 'Audio sauvegardé dans les documents. Configurer le STT pour obtenir la transcription.');
     } catch (error) {
       setRecStatus('error');
-      setError(error instanceof Error ? error.message : 'Envoi interrompu. Garder cet onglet ouvert et réessayer.');
+      setError(error instanceof Error && !(error instanceof TypeError) ? error.message : 'Envoi interrompu. Gardez cet onglet ouvert et réessayez.');
     }
   }, []);
 
@@ -454,6 +464,15 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
 
   return (
     <>
+    {!open && uploadRef.current && (recStatus === 'uploading' || recStatus === 'error') && (
+      <Snackbar open>
+        <Alert severity={recStatus === 'uploading' ? 'info' : 'error'}
+          action={recStatus === 'error' && <Button color="inherit" onClick={() => void completeUpload(uploadRef.current!)}>Réessayer</Button>}>
+          {recStatus === 'uploading' ? 'Enregistrement en cours de sauvegarde. Gardez cet onglet ouvert.'
+            : 'Échec de l’envoi audio. Gardez cet onglet ouvert et réessayez.'}
+        </Alert>
+      </Snackbar>
+    )}
     {peerAudios.map((pa) => <RemoteCallAudio key={pa.peerId} peerId={pa.peerId} stream={pa.stream} playback={playback} />)}
     <Dialog open={open} onClose={closeDialog} fullWidth maxWidth={joined ? "xl" : "md"} fullScreen={expanded} keepMounted
       slotProps={{ paper: { ref: paper, sx: { m: expanded ? 0 : { xs: 1, sm: 3 }, width: expanded ? '100%' : { xs: 'calc(100% - 16px)', sm: '100%' }, height: joined ? expanded ? '100dvh' : 'calc(100dvh - 48px)' : undefined, maxHeight: expanded ? '100dvh' : undefined } } }}>
@@ -468,6 +487,9 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
       <DialogContent dividers sx={{ p: 0, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: joined && chatOpen ? 'minmax(0, 1fr) 380px' : 'minmax(0, 1fr)' }, position: 'relative', minHeight: 0 }}>
       <Box sx={{ p: { xs: 1, sm: 2 }, overflowY: 'auto', minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
+        {recStatus === 'uploading' && <Alert severity="info" role="status" sx={{ mb: 1 }}>
+          Sauvegarde de l’enregistrement en cours. Gardez cet onglet ouvert jusqu’à la confirmation.
+        </Alert>}
         {recStatus === 'error' && uploadRef.current && <Button onClick={() => void completeUpload(uploadRef.current!)}>Réessayer l’envoi de l’enregistrement</Button>}
         {note && <Alert severity="success" sx={{ mb: 1 }}>{note}</Alert>}
         {meeting && (
@@ -599,6 +621,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
             )}
           </>
         )}
+        {open && !call && !joined && recStatus !== 'uploading' && <RecentRecordings socket={socket} meetingId={requestedMeeting?.id} />}
       </Box>
       <Box id="call-discussion" sx={{ display: joined && chatOpen ? 'block' : 'none', position: { xs: 'absolute', md: 'relative' }, insetBlock: 0, right: 0, width: { xs: 'min(100%, 420px)', md: 'auto' }, height: '100%', minHeight: 0, minWidth: 0, zIndex: 2, borderLeft: '1px solid #dce6e5', boxShadow: { xs: '-8px 0 24px #0002', md: 'none' } }}>
         {chat(open && joined && chatOpen, () => setChatOpen(false))}

@@ -301,6 +301,19 @@ export interface CallRecording {
   startedAt: number;
 }
 
+export interface RecentRecording {
+  callId: number;
+  title: string;
+  meetingId: number | null;
+  createdAt: number;
+  owner: string;
+  segments: number;
+  bytes: number;
+  state: 'ready' | 'pending' | 'assembling' | 'missing';
+  file: { id: number; name: string; size: number } | null;
+  copyId: string | null;
+}
+
 export interface CallInfo {
   id: number;
   title: string;
