@@ -67,6 +67,11 @@ async function recover() {
   const row = rows[0];
   const parts = row.file ? [row] : row.parts;
   if (!parts.length) throw Error('Aucun audio disponible pour cette prise.');
+  // Garder les diagnostics sur stderr, stdout transporte uniquement les octets WebM.
+  console.error('Heure de Paris · début de l’appel ' + time(row.started_at) +
+    ' · lancement de REC ' + time(row.created_at) +
+    (row.parts.length ? ' · dernier dépôt ' + time(row.parts.at(-1).created_at) : '') +
+    (row.ended_at ? ' · fin de l’appel ' + time(row.ended_at) : ' · appel encore ouvert'));
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'secours-appel-'));
   try {
     const sources = [];
@@ -89,7 +94,9 @@ async function recover() {
       return;
     }
     fs.writeFileSync(path.join(temp, 'liste.txt'), sources.join('\n') + '\n');
-    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-xerror', '-threads', '1',
+    // Un WAV en flux peut déclarer une taille inconnue. La copie WebM est toujours décodée strictement en sortie.
+    const wav = parts.every(p => /^audio\/(x-)?wav(;|$)/i.test(p.mime));
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', ...(wav ? [] : ['-xerror']), '-threads', '1',
       '-format_whitelist', 'concat,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,ogg,wav,flac,aac',
       '-protocol_whitelist', 'file', '-f', 'concat', '-safe', '1', '-i', 'liste.txt',
       '-map', '0:a:0', '-vn', '-map_metadata', '-1', '-threads', '1',

@@ -13,6 +13,17 @@ export interface RecordingSegment {
   created_at: number;
 }
 
+interface RecentRecording {
+  id: string;
+  callId: number;
+  createdAt: number;
+  ownerId: number;
+  owner: string;
+  segments: number;
+  bytes: number;
+  fileId: number | null;
+}
+
 export interface CallAssistance {
   call_id: number;
   enabled: number;
@@ -88,9 +99,16 @@ export class RecordingStore {
     this.db.prepare('DELETE FROM recording_segments WHERE recording_id IN (SELECT id FROM recordings WHERE file_id = ?)').run(fileId);
   }
 
-  unfinished(): string[] {
-    return (this.db.prepare('SELECT DISTINCT s.recording_id FROM recording_segments s JOIN recordings r ON r.id = s.recording_id WHERE r.file_id IS NULL').all() as { recording_id: string }[])
-      .map((row) => row.recording_id);
+  // Ne pas charger les transcriptions ni ressusciter une prise supprimée.
+  recent(): RecentRecording[] {
+    return this.db.prepare(`SELECT r.id, r.call_id AS callId, r.created_at AS createdAt,
+      r.user_id AS ownerId, u.name AS owner, r.file_id AS fileId,
+      (SELECT COUNT(*) FROM recording_segments s WHERE s.recording_id=r.id) AS segments,
+      (SELECT COALESCE(SUM(size),0) FROM recording_segments s WHERE s.recording_id=r.id) AS bytes
+      FROM recordings r JOIN calls c ON c.id=r.call_id JOIN users u ON u.id=r.user_id
+      WHERE c.ended_at IS NOT NULL AND (r.file_id IS NOT NULL OR
+        EXISTS (SELECT 1 FROM recording_segments s WHERE s.recording_id=r.id))
+      ORDER BY r.created_at DESC, r.rowid DESC LIMIT 20`).all() as unknown as RecentRecording[];
   }
 
   callTranscript(callId: number): string {

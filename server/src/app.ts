@@ -1375,6 +1375,62 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     return recording;
   }
 
+  app.get('/api/calls/recordings/recent', (req, res) => {
+    const userId = req.user!.id;
+    const recordings = db.recordingSegments.recent().flatMap(({ id, ownerId, fileId, ...take }) => {
+      const call = db.getCallById(take.callId);
+      if (!call || !mayReadCall(call, userId)) return [];
+      const file = fileId && db.getFileById(fileId);
+      const info = file ? fs.lstatSync(path.join(uploadsDir, file.path), { throwIfNoEntry: false }) : undefined;
+      const available = file && info?.isFile() && info.size > 0 && info.size === file.size;
+      const state = fileId ? (available ? 'ready' : 'missing') : finalizingTakes.has(id) ? 'assembling' : 'pending';
+      return [{
+        ...take, title: call.title, meetingId: call.meeting_id, state,
+        file: file && available ? { id: file.id, name: file.name, size: file.size } : null,
+        copyId: state === 'pending' && ownerId === userId ? id : null,
+      }];
+    });
+    res.set('Cache-Control', 'no-store').json({ recordings });
+  });
+
+  // La copie ne clôture pas la prise et n'entraîne ni publication, ni appel au STT.
+  const copying = new Set<string>();
+  app.post('/api/calls/:id/recording/:recordingId/copy', async (req, res) => {
+    let active: string | undefined;
+    let temporary: string | undefined;
+    try {
+      const take = ownedRecording(req);
+      const call = db.getCallById(take.call_id);
+      if (!call || !mayReadCall(call, take.user_id)) throw new DocumentError(403, 'Accès à la réunion refusé.');
+      if (!call.ended_at || take.file_id || finalizingTakes.has(take.id) || copying.has(take.id)) {
+        throw new DocumentError(409, 'Prise en cours, déjà sauvegardée ou occupée. Actualisez les enregistrements.');
+      }
+      const body = z.object({ segments: z.number().int().min(1).max(100000) }).safeParse(req.body);
+      if (!body.success) throw new DocumentError(400, 'Le nombre de segments est requis.');
+      active = take.id;
+      copying.add(active);
+      const audio = await recordingSegments.assemble(take, body.data.segments, 'copy');
+      const source = path.join(uploadsDir, audio.path);
+      if (audio.temporary) temporary = source;
+      if (res.destroyed) return;
+      if (!mayReadCall(call, take.user_id)) throw new DocumentError(403, 'Accès à la réunion refusé.');
+      if (db.getRecording(take.id)?.file_id || recordingSegments.status(take.id).segments !== body.data.segments) {
+        throw new DocumentError(409, 'La prise a changé pendant la copie. Actualisez les enregistrements.');
+      }
+      res.set('Cache-Control', 'no-store').type(audio.mime);
+      const name = `appel-${take.call_id}-copie-${take.created_at}.${audio.ext}`;
+      await new Promise<void>((resolve, reject) => {
+        res.download(source, name, (error) => error ? reject(error) : resolve());
+      });
+    } catch (error) {
+      if (!res.headersSent && !res.destroyed) res.status(error instanceof DocumentError ? error.statusCode : 500)
+        .json({ error: error instanceof DocumentError ? error.message : 'Copie impossible. Les segments restent conservés.' });
+    } finally {
+      if (temporary) fs.rm(temporary, { force: true }, () => {});
+      if (active) copying.delete(active);
+    }
+  });
+
   app.put('/api/calls/:id/recording/:recordingId/segments/:index', async (req, res) => {
     try {
       const recording = ownedRecording(req);
