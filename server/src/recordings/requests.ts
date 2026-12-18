@@ -48,12 +48,19 @@ export function callSource(db: DB, attached: FileRow[], lookup: Lookup): FileRow
   const target = request.target ? resolveTarget(request.target, timestamp, zone) : null;
   const action = request.kind === 'cr' ? 'CR' : 'transcris';
   const date = target && 'day' in target ? target : null;
-  const take = target && 'id' in target ? target.take : undefined;
+  const take = target?.take;
   let calls: CallRow[];
-  if (date) {
+  if (target?.id !== undefined) {
+    const call = db.getCallById(target.id);
+    if (date && call && allowed(call) && (call.started_at < date.from || call.started_at >= date.until)) {
+      throw new HttpError(409, 'L’appel #' + call.id + ' n’a pas débuté le ' + date.day
+        + '. Pour le sélectionner sans date, envoyez « @assistant ' + action + ' appel #' + call.id + ' ».');
+    }
+    calls = call ? [call] : [];
+  } else if (date) {
     calls = db.callsBetween(date.from, date.until);
   } else {
-    const call = target && 'id' in target ? db.getCallById(target.id) : db.lastCall();
+    const call = db.lastCall();
     calls = call ? [call] : [];
   }
   const matches = calls.filter(allowed)

@@ -22,13 +22,14 @@ export function callRequest(prompt: string, attached: boolean): CallRequest | nu
   if (!match[2] || attached) return { kind, target: '' };
   const rest = match[2].replace(/^(?:de |du |d |pour |sur )/, '');
   const target = rest.replace(/^(?:(?:la|le|l|notre|ma|mon|cette|cet|ce) )?(?:derniere? )?(?:reunion|appel|call|visio|enregistrement|conference)\b\s*/, '');
-  const when = target.replace(/^(?:du |de |d |le )/, '');
+  const when = target.replace(/^(?:du |de |d |le )/, '').replace(/^jour(?=$| #| a \d)/, 'aujourd hui');
   const dated = /^(?:avant hier\b|hier\b|aujourd hui\b|\d{1,2}(?:\/|(?:er)? [a-z]+)|#\d)/.test(when);
   if (target === rest && !dated && !/\b(?:reunion|appel|call|visio|enregistrement|conference)\b/.test(rest)) return null;
   return { kind, target: when };
 }
 
-type Target = { id: number; take?: number } | { from: number; until: number; day: string; clock: string };
+type CallNumber = { id: number; take?: number };
+type Target = CallNumber | ({ from: number; until: number; day: string; clock: string } & Partial<CallNumber>);
 
 const months = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -41,8 +42,13 @@ function shiftDay(day: string, delta: number): string {
 }
 
 export function resolveTarget(target: string, timestamp: number, zone: string): Target {
-  const byId = /^#(\d{1,15})(?: prise #(\d{1,15}))?$/.exec(target);
-  if (byId) return { id: Number(byId[1]), take: byId[2] ? Number(byId[2]) : undefined };
+  const byId = /(?:^| )#(\d{1,15})(?: prise #(\d{1,15}))?$/.exec(target);
+  let number: CallNumber | undefined;
+  if (byId) {
+    number = { id: Number(byId[1]), take: byId[2] ? Number(byId[2]) : undefined };
+    if (byId.index === 0) return number;
+    target = target.slice(0, byId.index);
+  }
   const time = / (?:a |de )?(\d{1,2})h(\d{2})?$/.exec(target);
   if (time && (Number(time[1]) > 23 || Number(time[2] ?? 0) > 59)) throw new HttpError(400, 'Heure invalide. Précisez l’heure de début de l’appel.');
   const clock = time ? pad(+time[1]) + ':' + (time[2] ?? '') : '';
@@ -70,5 +76,5 @@ export function resolveTarget(target: string, timestamp: number, zone: string): 
   const from = meetingInstant(day + 'T00:00', zone);
   const until = from !== undefined ? meetingInstant(shiftDay(day, 1) + 'T00:00', zone) : undefined;
   if (from === undefined || until === undefined) throw new HttpError(400, 'Date invalide. Précisez une date au format JJ/MM/AAAA.');
-  return { from, until, day: day.split('-').reverse().join('/'), clock };
+  return { ...number, from, until, day: day.split('-').reverse().join('/'), clock };
 }
