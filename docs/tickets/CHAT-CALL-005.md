@@ -19,7 +19,7 @@ Si l’envoi reste sans nouveau morceau pendant deux minutes après l’arrêt d
 
 ## Reprendre une transcription WebM
 
-L’import audio lance la transcription si le service est configuré. Après une erreur, conserver le WebM et sa copie privée. Une fois la mise à jour installée, sélectionner le fichier déjà importé dans **Documents**, puis **Transcrire**. Si un ancien texte existe et doit être remplacé par une nouvelle lecture, choisir **Retranscrire depuis l’audio**. Une nouvelle demande peut être facturée par le fournisseur. La relance ne rattache pas un fichier importé manuellement à son appel d’origine.
+L’import audio lance la transcription si le service est configuré. Après une erreur, conserver le WebM et sa copie privée. Une fois la mise à jour installée, sélectionner le fichier déjà importé dans **Documents**, puis **Transcrire**. Si un ancien texte existe et doit être remplacé par une nouvelle lecture, choisir **Retranscrire depuis l’audio**. Une nouvelle demande peut être facturée par le fournisseur. Pour réutiliser un TXT existant, [demander le compte rendu de la copie de secours](CHAT-CALL-006.md).
 
 Certains WebM assemblés ont des horodatages répétés aux jonctions. Le décodeur recalcule le temps des échantillons après conversion en mono à 16 kHz. Un flux sans durée dans son en-tête utilise, lorsque possible, la somme des durées des paquets pour estimer l’avancement. La lecture se poursuit jusqu’à la fin effective de la piste. Une erreur de décodage ou une fin prématurée détectée bloque toujours la publication d’un texte partiel.
 

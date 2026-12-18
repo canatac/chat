@@ -1,10 +1,10 @@
 import CloseIcon from '@mui/icons-material/Close';
 import { Box, Button, IconButton, Typography } from '@mui/material';
 import { useEffect, useRef, useState } from 'react';
-import type { Message, MessageFile, User } from '../types';
+import type { Message, User } from '../types';
 import type { ChatSocket } from '../ws';
 import useMessageActivity from '../useMessageActivity';
-import ChatComposer from './ChatComposer';
+import ChatComposer, { type DocumentRequest } from './ChatComposer';
 import MessageRow from './MessageRow';
 
 interface Props {
@@ -26,7 +26,7 @@ export default function CallChatPanel(props: Props) {
   const list = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const [newMessages, setNewMessages] = useState(false);
-  const [documentRequest, setDocumentRequest] = useState<{ nonce: number; file: MessageFile; command: 'ask' | 'resume' }>();
+  const [documentRequest, setDocumentRequest] = useState<DocumentRequest>();
   // Le fil principal gère déjà le compteur et le titre de l’onglet.
   const { receipts } = useMessageActivity(props.socket, props.socket?.isOpen() ?? false, props.messages, props.user.id, list, props.visible, { manageUnread: false });
   const bottom = () => { if (list.current) list.current.scrollTop = list.current.scrollHeight; atEnd.current = true; setNewMessages(false); };
@@ -50,7 +50,7 @@ export default function CallChatPanel(props: Props) {
         groupStart highlighted={false} receipt={receipts.get(message.id)}
         onOpenMiniApp={props.onOpenMiniApp}
         onCalendar={props.onCalendar}
-        onUseFile={(file, command) => setDocumentRequest((previous) => ({ nonce: (previous?.nonce ?? 0) + 1, file, command }))} />)}
+        onUseFile={(file, command) => setDocumentRequest({ file, command })} />)}
     </Box>
     {newMessages && <Button size="small" onClick={bottom}>Voir les nouveaux messages</Button>}
     <ChatComposer members={props.users} ownId={props.user.id} onPublished={props.onPublished} onTyping={props.onTyping}

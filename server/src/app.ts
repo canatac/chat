@@ -15,6 +15,7 @@ import { MoveConflicts, moveDecision, planDocumentMove } from './document-moves.
 import { HttpError } from './llm/derive.js';
 import { callRequest, callSource, canTranscribe, type CallRequest } from './recordings/requests.js';
 import { RecordingProcessor, processingError } from './recordings/processing.js';
+import { recoverTranscript } from './recordings/recovered-copy.js';
 import { FileNotices } from './file-notices.js';
 import { handleCommand } from './llm/run.js';
 import { parseCommand, supportsDocuments } from './llm/commands.js';
@@ -469,11 +470,20 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     assistantActivity(true);
     try {
       const { kind } = request;
-      const source = callSource(db, db.listFilesByMessage(msg.id), {
+      const selected = callSource(db, db.listFilesByMessage(msg.id), {
         request, timestamp: Date.parse(msg.createdAt), zone: config.AGENDA_TIME_ZONE,
         allowed: (call) => mayReadCall(call, msg.user.id),
         running: new Set(processor.active().map((job) => job.sourceId)),
       });
+      let source: FileRow;
+      if ('recordingId' in selected) {
+        source = await recoverTranscript(selected, {
+          db, config, uploadsDir, userId: msg.user.id,
+          allowed: () => mayReadCall(db.getCallById(selected.callId), msg.user.id),
+          running: () => processor.active().some((job) => job.sourceId === selected.id),
+        });
+        docsChanged();
+      } else source = selected;
       if (!mayProcess(source, msg.user.id)) throw new HttpError(403, 'Cette réunion est réservée aux participants invités.');
       if (kind === 'transcript' && !canTranscribe(source)) {
         throw new HttpError(400, 'Pour transcrire une réunion, joignez un enregistrement audio.');

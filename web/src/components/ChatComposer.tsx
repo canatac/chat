@@ -36,6 +36,8 @@ function commandIn(text: string) {
   return commands.find((command) => command.name === firstWord.toLowerCase());
 }
 
+export type DocumentRequest = { file: MessageFile; command: 'ask' | 'resume' | 'cr' };
+
 interface Props {
   onPublished: (message: Message) => void;
   onAgenda: (result?: AgendaAssistantResponse) => void;
@@ -44,7 +46,7 @@ interface Props {
   assistantResponding: boolean;
   members: User[];
   ownId: number;
-  documentRequest?: { nonce: number; file: MessageFile; command: 'ask' | 'resume' };
+  documentRequest?: DocumentRequest;
 }
 
 type MentionOption = { userId: number | null; name: string; avatar?: string | null; detail?: string };
@@ -83,6 +85,9 @@ export default function ChatComposer({ onPublished, onAgenda, onTyping, typing, 
     setDraft((previous) => {
       const command = commandIn(previous);
       const text = command ? previous.trimStart().slice(command.name.length).trimStart() : previous;
+      if (documentRequest.command === 'cr') {
+        return '@assistant ' + (/^(?:compte[ -]?rendu|cr)\b/i.test(text) ? text : ('Compte rendu ' + text).trimEnd());
+      }
       return '@assistant ' + (documentRequest.command === 'resume' ? 'Résume ce document. ' : '') + text;
     });
     setMentions([]);
@@ -341,6 +346,11 @@ export default function ChatComposer({ onPublished, onAgenda, onTyping, typing, 
                 </Typography>
                 <Typography component="span" variant="caption" sx={{ color: chatColors.muted }}>{formatFileSize(attachment.size)}</Typography>
                 {reference && <DocumentAnalysis analysis={reference.analysis} details />}
+                {reference && !reference.callId && documentRequest?.command === 'cr' && (
+                  <Typography variant="caption" display="block" sx={{ color: chatColors.ink }}>
+                    La transcription et le compte rendu seront visibles par le salon après envoi.
+                  </Typography>
+                )}
               </Box>
               <IconButton aria-label="Retirer la pièce jointe" size="small" disabled={sending} onClick={() => { setFile(null); setReference(null); }} sx={toolStyle}>
                 <CloseIcon fontSize="small" />

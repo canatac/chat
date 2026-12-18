@@ -45,6 +45,12 @@ test('la date civile couvre les deux changements d’heure et le passage au nouv
   assert.deepEqual(resolveTarget('hier', january, zone), resolveTarget('31/12', january, zone));
 });
 
+test('« du jour » suit le jour du message dans le salon, même sans numéro', () => {
+  const today = resolveTarget('17/12/2026', timestamp, zone);
+  assert.deepEqual(resolveTarget(request('@assistant Compte-rendu du jour').target, timestamp, zone), today);
+  assert.equal(callRequest('Compte rendu du journal de bord', false), null);
+});
+
 function fixture(t: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'call-target-'));
   const db = new DB(root);
@@ -107,4 +113,21 @@ test('plusieurs prises, ancien TXT sans lien, absence de STT et reprise explicit
   assert.throws(() => lookup(), /Plusieurs prises/);
   assert.equal(lookup('@assistant CR appel #1 prise #' + second.id).id, current.id);
   assert.throws(() => lookup('@assistant CR appel #1 prise #999'), /introuvable/);
+});
+
+test('le numéro et le jour doivent désigner le même appel, sans repli sur le plus récent', (t) => {
+  const { start, txt, audio, lookup, hidden } = fixture(t);
+  for (let i = 1; i < 14; i++) start('2026-12-15T10:00Z');
+  const id = start('2026-12-16T23:02Z');
+  const rec = audio(id);
+  const text = txt(id, rec);
+  txt(start('2026-12-16T23:12Z'));
+  for (const prompt of ['@assistant Compte-rendu du jour #14', '@assistant CR de l’appel du jour #14',
+    '@assistant CR d’aujourd’hui #14', '@assistant CR du 17/12/2026 #14 prise #' + rec.id]) {
+    assert.equal(lookup(prompt).id, text.id, prompt);
+  }
+  assert.throws(() => lookup('@assistant CR d’hier #14'), /@assistant CR appel #14/);
+  assert.throws(() => lookup('@assistant CR du jour #1234'), /Aucun appel accessible/);
+  hidden.add(id);
+  assert.throws(() => lookup('@assistant CR du jour #14'), /Aucun appel accessible/);
 });
