@@ -1,5 +1,5 @@
 import { DocumentError } from '../documents/limits.js';
-import { audioChunks, bytesPerSecond, encodeChunk, inspectAudio } from './audio-chunks.js';
+import { audioChunks, bytesPerSecond, encodeChunk, estimatePacketSeconds, inspectAudio } from './audio-chunks.js';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -202,8 +202,10 @@ async function transcribeFileBounded(
   }
   if (!ffmpegAvailable()) throw new Error('Fichier trop gros ou sans durée et ffmpeg indisponible pour le découper.');
   if (sizeBytes <= maxBytes) prepare();
-  const estimate = duration ? Math.max(1, Math.ceil((duration - 1) / chunkSec)) : undefined;
-  onProgress?.({ phase: 'processing', totalSegments: estimate, totalSeconds: duration });
+  const totalSeconds = duration === null && onProgress && (/webm/i.test(mime) || /\.webm$/i.test(filename))
+    ? await estimatePacketSeconds(filePath).catch(() => null) : duration;
+  const estimate = totalSeconds ? Math.max(1, Math.ceil((totalSeconds - 1) / chunkSec)) : undefined;
+  onProgress?.({ phase: 'processing', totalSegments: estimate, totalSeconds });
   const parts: string[] = [];
   let seconds = 0;
   let prompt: string | null = null;

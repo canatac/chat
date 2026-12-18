@@ -302,7 +302,11 @@ test('WebM assemblé sans durée, horodatages répétés et fin courte, toutes l
     req.resume();
     res.end('passage ' + calls.n);
   }, async (base) => {
-    const result = await transcribeFile(sttCfg(base, { STT_CHUNK_MINUTES: '1' }), file, 'secours.webm', 'audio/webm');
+    const progress: SttProgress[] = [];
+    const result = await transcribeFile(sttCfg(base, { STT_CHUNK_MINUTES: '1' }), file, 'secours.webm', 'audio/webm', p => progress.push(p));
+    const processing = progress.find(p => p.phase === 'processing');
+    assert.equal(processing?.totalSegments, 2);
+    assert.ok(Math.abs(processing!.totalSeconds! - 66.375) < 0.1);
     assert.equal(result.text, 'passage 1\n\npassage 2');
     assert.ok(Math.abs(result.durationSeconds! - 66.375) < 0.02);
     assert.deepEqual(fs.readFileSync(file), data);
