@@ -3,6 +3,7 @@ import type { CallRow, DB, FileRow } from '../db.js';
 import { HttpError } from '../llm/derive.js';
 import { isAudioMime } from '../llm/stt.js';
 import { resolveTarget, type CallRequest } from './call-target.js';
+import type { ImportedCopy } from './store.js';
 
 export { callRequest, type CallRequest } from './call-target.js';
 
@@ -14,10 +15,15 @@ interface Lookup {
   running: ReadonlySet<number>;
 }
 
+type Take = { id: number; file: FileRow | ImportedCopy; transcribed: boolean };
+
 // callFiles trie les versions par id décroissant. Garder la plus récente pour chaque prise,
 // y compris lorsqu’il ne reste que le texte après suppression de l’audio.
-function takes(db: DB, call: CallRow, running: ReadonlySet<number>) {
+function takes(db: DB, call: CallRow, running: ReadonlySet<number>): Take[] {
   const files = db.callFiles(call.id);
+  if (!files.length && call.ended_at) {
+    return db.recordingSegments.importedCopies(call.id).map((copy) => ({ id: copy.id, file: copy, transcribed: true }));
+  }
   const recordings = files.filter((f) => f.meeting_artifact === 'recording');
   const bySource = new Map<number, FileRow>();
   const legacy = new Map<number, number>();
@@ -41,7 +47,7 @@ function takes(db: DB, call: CallRow, running: ReadonlySet<number>) {
   }));
 }
 
-export function callSource(db: DB, attached: FileRow[], lookup: Lookup): FileRow {
+export function callSource(db: DB, attached: FileRow[], lookup: Lookup): FileRow | ImportedCopy {
   if (attached.length === 1) return attached[0];
   if (attached.length > 1) throw new HttpError(409, 'Sélectionnez une seule transcription ou un seul enregistrement.');
   const { request, timestamp, zone, allowed, running } = lookup;
@@ -85,7 +91,8 @@ export function callSource(db: DB, attached: FileRow[], lookup: Lookup): FileRow
   }
   const { call, sources } = candidates[0];
   if (!call.ended_at) throw new HttpError(409, 'L’appel est en cours. Attendez la fin de l’enregistrement ou sélectionnez une prise déjà terminée.');
-  if (!sources.length) throw new HttpError(404, (target ? 'Cet appel' : 'Le dernier appel') + ' n’a pas encore d’enregistrement ou de transcription disponible.');
+  if (!sources.length) throw new HttpError(404, (target ? 'Cet appel' : 'Le dernier appel')
+    + ' n’a pas d’enregistrement ou de transcription rattaché. Si le texte existe déjà, joignez le fichier TXT à « @assistant Compte rendu ».');
   const options = take === undefined ? sources : sources.filter((s) => s.id === take);
   if (!options.length) throw new HttpError(404, 'Cette prise est introuvable pour cet appel.');
   if (options.length > 1) {

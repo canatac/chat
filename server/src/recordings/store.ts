@@ -13,6 +13,13 @@ export interface RecordingSegment {
   created_at: number;
 }
 
+// Un nom de secours fournit un candidat, jamais une preuve de rattachement.
+export interface ImportedCopy {
+  id: number;
+  callId: number;
+  recordingId: string;
+}
+
 interface RecentRecording {
   id: string;
   callId: number;
@@ -73,6 +80,12 @@ export class RecordingStore {
     return this.db.prepare('SELECT * FROM recording_segments WHERE recording_id = ? ORDER BY idx').all(id) as unknown as RecordingSegment[];
   }
 
+  // La vérification d’une copie ne charge jamais le texte des segments.
+  manifest(id: string) {
+    return this.db.prepare('SELECT idx,path,size,mime,hash FROM recording_segments WHERE recording_id=? ORDER BY idx')
+      .all(id) as unknown as Pick<RecordingSegment, 'idx' | 'path' | 'size' | 'mime' | 'hash'>[];
+  }
+
   add(segment: Omit<RecordingSegment, 'transcript' | 'duration' | 'error' | 'created_at'>): void {
     this.db.prepare('INSERT INTO recording_segments (recording_id, idx, path, size, hash, mime, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(segment.recording_id, segment.idx, segment.path, segment.size, segment.hash, segment.mime, Date.now());
@@ -97,6 +110,29 @@ export class RecordingStore {
 
   removeFile(fileId: number): void {
     this.db.prepare('DELETE FROM recording_segments WHERE recording_id IN (SELECT id FROM recordings WHERE file_id = ?)').run(fileId);
+  }
+
+  importedCopies(callId: number): ImportedCopy[] {
+    // Exports de secours de la VM et copies privées téléchargées depuis l’appel.
+    // Un import peut appartenir à un autre participant que l’auteur de REC.
+    return this.db.prepare(`SELECT a.id, r.call_id AS callId, r.id AS recordingId
+      FROM recordings r JOIN files a ON a.name COLLATE NOCASE IN (
+        'appel-' || r.call_id || '.webm',
+        'appel-' || r.call_id || '-copie-' || r.created_at || '.webm')
+      WHERE r.call_id=? AND r.file_id IS NULL AND a.created_at >= r.created_at
+        AND a.call_id IS NULL AND a.meeting_artifact IS NULL AND a.document_status='media'
+        AND EXISTS (SELECT 1 FROM recording_segments s WHERE s.recording_id=r.id)
+        AND EXISTS (SELECT 1 FROM files t JOIN users u ON u.id=t.user_id
+          WHERE t.source_file_id=a.id AND t.meeting_artifact='transcript' AND t.call_id IS NULL AND u.is_bot=1)
+      GROUP BY a.id HAVING count(*)=1 ORDER BY a.id DESC`).all(callId) as unknown as ImportedCopy[];
+  }
+
+  linkVerifiedCopy(copy: ImportedCopy) {
+    // Ne jamais renseigner recordings.file_id : la prise peut encore recevoir sa fin.
+    this.db.prepare("UPDATE files SET call_id=?, meeting_artifact='recording' WHERE id=? AND call_id IS NULL")
+      .run(copy.callId, copy.id);
+    this.db.prepare(`UPDATE files SET call_id=? WHERE source_file_id=? AND call_id IS NULL
+      AND meeting_artifact='transcript' AND user_id IN (SELECT id FROM users WHERE is_bot=1)`).run(copy.callId, copy.id);
   }
 
   // Ne pas charger les transcriptions ni ressusciter une prise supprimée.

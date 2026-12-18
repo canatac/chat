@@ -5,6 +5,105 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
+test('« Compte-rendu du jour #14 » retrouve le WebM de secours déjà transcrit, malgré un appel suivant', async ({ page }) => {
+  const { execFileSync } = await import('node:child_process');
+  const { createHash } = await import('node:crypto');
+  const { createServer } = await import('../../server/dist/app.js');
+  const { loadConfig } = await import('../../server/dist/config.js');
+  const { DB } = await import('../../server/dist/db.js');
+  const { hashPassword } = await import('../../server/dist/auth.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-copy-'));
+  const uploads = path.join(root, 'uploads');
+  fs.mkdirSync(uploads);
+  const db = new DB(root);
+  const password = 'password1234';
+  const user = db.createUser('Anne', hashPassword(password));
+  const owner = db.createUser('Paul', hashPassword(password));
+  const other = db.createUser('Martin', hashPassword(password));
+  for (let i = 1; i < 14; i++) db.endCall(db.startCall(user.id, 'Autre appel').id);
+  const meeting = db.agenda.create(user.id, { title: 'Revue du prototype', agenda: 'Prochaine étape', startsAt: Date.now(),
+    durationMinutes: 45, timeZone: 'Europe/Paris', participantIds: [owner.id] });
+  db.agenda.removeAttendee(meeting.id, other.id);
+  const call = db.startCall(user.id, 'Revue', meeting.id);
+  db.insertRecording({ id: 'prise', callId: call.id, userId: owner.id, fileId: null });
+  for (const idx of [0, 1]) {
+    const part = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=' + (330 + idx * 220)
+      + ':duration=1', '-c:a', 'libopus', '-f', 'webm', 'pipe:1']);
+    const name = 'piece-' + idx + '.media';
+    fs.writeFileSync(path.join(uploads, name), part);
+    db.recordingSegments.add({ idx, recording_id: 'prise', path: name, mime: 'audio/webm; codecs=opus',
+      size: part.length, hash: createHash('sha256').update(part).digest('hex') });
+  }
+  db.endCall(call.id);
+  db.endCall(db.startCall(owner.id, 'Appel sans enregistrement').id);
+  db.close();
+  fs.writeFileSync(path.join(uploads, 'liste.txt'), "file 'piece-0.media'\nfile 'piece-1.media'\n");
+  const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'concat', '-safe', '1', '-i', 'liste.txt',
+    '-map', '0:a:0', '-vn', '-map_metadata', '-1', '-c:a', 'copy', '-f', 'webm', 'pipe:1'], { cwd: uploads });
+  let stt = 0;
+  const prompts: string[] = [];
+  const provider = createProvider(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    res.setHeader('content-type', 'application/json');
+    if (req.url?.includes('transcriptions')) {
+      stt++;
+      res.end(JSON.stringify({ text: 'Les participants confirment la livraison du prototype et valident le calendrier. '
+        + 'Dernière décision de la réunion, ouvrir un compte de test.', duration: 2 }));
+    } else {
+      prompts.push(JSON.parse(body).messages[0].content);
+      res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '# Décisions\n\nCompte de test validé.' } }] }));
+    }
+  });
+  await new Promise<void>((done) => provider.listen(0, '127.0.0.1', done));
+  const url = 'http://127.0.0.1:' + (provider.address() as AddressInfo).port;
+  const ctx = createServer(loadConfig({ JWT_SECRET: 'mock-e2e-recovered', FILE_STORAGE_MIN_FREE_MB: '0',
+    LLM_BASE_URL: url, LLM_MODEL: 'mock', STT_BASE_URL: url }), root, () => ({
+    health: async () => ({ status: 'ok', agent: 'linguard', version: 'test', api: 'v1' }),
+    analyze: async (texts: string[]) => ({ texts: texts.map(() => []), model_errors: [] }),
+  }));
+  try {
+    await new Promise<void>((done) => ctx.server.listen(0, '127.0.0.1', done));
+    const base = 'http://127.0.0.1:' + (ctx.server.address() as AddressInfo).port;
+    const login = async (name: string) => (await page.request.post(base + '/api/auth/login', { data: { name, password } })).json();
+    const { token } = await login('Anne');
+    const headers = { Authorization: 'Bearer ' + token };
+    const denied = { Authorization: 'Bearer ' + (await login('Martin')).token };
+    const upload = await page.request.post(base + '/api/files', {
+      headers, multipart: { post: 'false', file: { name: 'appel-14.webm', mimeType: 'audio/webm', buffer } },
+    });
+    expect(upload.status()).toBe(201);
+    const { file } = await upload.json();
+    const audio = ctx.db.getFileById(file.id)!;
+    await expect.poll(() => ctx.db.transcriptFor(audio)?.document_status).toBe('ready');
+    const text = ctx.db.transcriptFor(audio)!;
+    expect(text.call_id).toBeNull();
+    expect(stt).toBe(1);
+    expect(ctx.db.callFiles(14)).toEqual([]);
+    await page.addInitScript((value) => localStorage.setItem('chat.token', value), token);
+    await page.goto(base);
+    await expect(page.getByRole('status').getByText('Connecté', { exact: true })).toBeVisible();
+    await page.getByRole('textbox', { name: 'Écrire un message' }).fill('@assistant Compte-rendu du jour #14');
+    await page.getByRole('button', { name: 'Envoyer', exact: true }).click();
+    await expect(page.getByRole('log').getByText('Compte de test validé.', { exact: true })).toBeVisible({ timeout: 10000 });
+    expect(stt).toBe(1);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('ouvrir un compte de test');
+    expect(prompts[0]).toContain('Revue du prototype');
+    expect(ctx.db.callFiles(14).map(f => f.id)).toEqual([text.id, audio.id]);
+    expect(ctx.db.getRecording('prise')?.file_id).toBeNull();
+    const history = async (auth: typeof headers) => (await (await page.request.get(base + '/api/messages', { headers: auth })).json()).messages;
+    const [report] = (await history(headers)).at(-1).files;
+    expect(report).toMatchObject({ callId: 14, sourceFileId: text.id, artifact: 'report' });
+    expect((await history(denied)).at(-1).files).toEqual([]);
+    for (const id of [audio.id, text.id, report.id]) {
+      expect((await page.request.get(base + '/api/files/' + id + '/download', { headers: denied })).status()).toBe(403);
+    }
+  } finally {
+    await ctx.close(); provider.close(); fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('le chat permet de reprendre la transcription et de lire le compte rendu jusqu’à la dernière ligne', async ({ page }) => {
   const { createServer } = await import('../../server/dist/app.js');
   const { loadConfig } = await import('../../server/dist/config.js');

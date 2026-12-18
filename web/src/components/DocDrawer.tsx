@@ -103,6 +103,7 @@ const ACTION_LABELS: Record<string, string> = {
   file_deleted: 'Supprimé',
   file_transcribed: 'Transcrit',
   file_derived: 'Résumé ou compte-rendu généré',
+  file_linked: 'Rattachement à un appel',
 };
 
 function errorMessage(error: unknown, fallback: string): string {
