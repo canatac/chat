@@ -86,6 +86,12 @@ test('STT par prise, échecs multiples, reprise ciblée et CR depuis l’audio e
   assert.equal(response.status, 201);
   const { file } = await response.json() as { file: { id: number } };
   const failed = await waitMessage(/Transcription incomplète/);
+  const notifications = async () => (await (await fetch(base + '/file-notifications', { headers: auth })).json()).items;
+  const first = await notifications();
+  assert.equal(first.length, 1);
+  assert.equal(first[0].state, 'failed');
+  assert.equal(first[0].stage, 'transcription');
+  assert.doesNotMatch(JSON.stringify(first), /détail confidentiel/);
   assert.doesNotMatch(failed.content, /détail confidentiel/);
   assert.equal(prompts.length, 0);
   const documents = await (await fetch(base + '/files', { headers: auth })).json() as { files: unknown[] };
@@ -104,6 +110,12 @@ test('STT par prise, échecs multiples, reprise ciblée et CR depuis l’audio e
   assert.equal(prompts[0].includes('"duration"'), false);
   const report = await d.json() as { file: { id: number; sourceFileId: number } };
   assert.equal(report.file.sourceFileId, tr.file.id);
+  const afterRetry = await notifications();
+  assert.equal(afterRetry.length, 1);
+  assert.equal(afterRetry[0].stage, 'report');
+  assert.equal(afterRetry[0].state, 'done');
+  assert.equal(afterRetry[0].fileId, file.id);
+  assert.equal(afterRetry[0].result.id, report.file.id);
   assert.equal(prompts.length, 2);
   const download = (id: number) => fetch(base + '/files/' + id + '/download', { headers: auth }).then((r) => r.text());
   const expected = '# Compte rendu\nLivraison vendredi.\n\n## Fin';
@@ -136,6 +148,9 @@ test('STT par prise, échecs multiples, reprise ciblée et CR depuis l’audio e
   assert.equal((await post(thirdPath + '/' + take.recordingId + '/complete', { segments: 2 })).status, 201);
   const automatic = await waitMessage(/^📝 Compte rendu/);
   assert.equal(automatic.files[0].artifact, 'report');
+  const all = await notifications();
+  assert.equal(all.length, 2);
+  assert.equal(all[0].result.id, automatic.files[0].id);
   assert.equal(await download(automatic.files[0].id), expected);
   assert.equal(prompts.length, 6);
   assert.doesNotMatch(prompts[4], /Étape 3/);

@@ -9,6 +9,7 @@ import { IncompleteReport } from '../llm/meeting-text.js';
 import { isAudioMime, sttConfigured, transcribeFile } from '../llm/stt.js';
 import { SecurityBlocked } from '../security/ai-guard.js';
 import type { RecordingSegments } from './segments.js';
+import type { FileNotices } from '../file-notices.js';
 
 export function processingError(err: unknown): HttpError {
   if (err instanceof HttpError) return err;
@@ -46,6 +47,7 @@ interface ProcessingOptions {
   uploadsDir: string;
   segments: RecordingSegments;
   changed: () => void;
+  notices: FileNotices;
   saved: (userId: number, source: FileRow, result: FileRow, status?: TranscriptionStatus) => void;
 }
 
@@ -93,15 +95,18 @@ export class RecordingProcessor {
     if (mode !== 'fresh' && existing && existing.size > 0 && fs.existsSync(path.join(uploadsDir, existing.path))) {
       return { info: { ...info, source: 'existing', state: 'done', transcriptId: existing.id }, result: Promise.resolve(existing) };
     }
+    this.options.notices.file(file, 'transcription', 'running');
     const result = this.transcribeSource(file, userId, mode, info).then((row) => {
       info.state = 'done';
       info.transcriptId = row.id;
+      this.options.notices.file(file, 'transcription', 'done', row.id);
       return row;
     }, (cause) => {
       const error = processingError(cause);
       info.state = 'failed';
       info.statusCode = error.statusCode;
       info.error = error.message;
+      this.options.notices.file(file, 'transcription', 'failed');
       throw error;
     }).finally(() => {
       this.transcripts.delete(file.id);
@@ -207,12 +212,18 @@ export class RecordingProcessor {
     const key = [source.id, kind, userId].join('-');
     const current = this.documents.get(key);
     if (current) return current;
+    const stage = kind === 'cr' ? 'report' : 'summary';
+    this.options.notices.file(source, stage, 'running');
     const task = (async () => {
       await config.documents!.waitReady(db, source.id);
       const result = await deriveDocument({ db, config, userId, uploadsDir }, source, kind);
       saved(userId, source, result);
+      this.options.notices.file(source, stage, 'done', result.id);
       return result;
-    })().finally(() => this.documents.delete(key));
+    })().catch((error) => {
+      this.options.notices.file(source, stage, 'failed');
+      throw error;
+    }).finally(() => this.documents.delete(key));
     this.documents.set(key, task);
     return task;
   }

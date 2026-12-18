@@ -53,6 +53,16 @@ test('un participant termine l’appel, le collègue qui enregistre peut sauver 
   assert.equal((await put(0)).status, 201);
   assert.equal((await copy(1)).status, 409);
   assert.equal((await anne('/calls/end', { callId: call.id })).status, 200);
+  const notices = async (send: typeof anne) => (await (await send('/file-notifications')).json()).items;
+  assert.deepEqual(await notices(martin), []);
+  for (const participant of [anne, paul]) {
+    const items = await notices(participant);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].stage, 'upload');
+    assert.equal(items[0].state, 'running');
+    assert.equal(items[0].callId, call.id);
+    assert.ok(!JSON.stringify(items).includes(recordingId));
+  }
   assert.deepEqual((await (await martin(recent)).json()).recordings, []);
   const [status] = (await (await anne(recent)).json()).recordings;
   assert.equal(status.copyId, null);
@@ -78,6 +88,10 @@ test('un participant termine l’appel, le collègue qui enregistre peut sauver 
   for (let n = 0; n < 100 && files().length > 2; n++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(files(), ctx.db.recordingSegments.list(recordingId).map((part) => part.path).sort());
   assert.equal((await put(2)).status, 201);
+  assert.equal((await paul(prefix + '/complete', { segments: 4 })).status, 409);
+  const [failure] = await notices(anne);
+  assert.equal(failure.stage, 'assembly');
+  assert.equal(failure.state, 'failed');
   const final = await paul(prefix + '/complete', { segments: 3 });
   assert.equal(final.status, 201);
   assert.equal((await copy(3)).status, 409);
@@ -85,6 +99,16 @@ test('un participant termine l’appel, le collègue qui enregistre peut sauver 
   assert.equal(ready.state, 'ready');
   assert.equal(ready.copyId, null);
   assert.equal(ready.file.id, (await final.json()).file.id);
+  for (const participant of [anne, paul]) {
+    const items = await notices(participant);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].state, 'done');
+    assert.notEqual(items[0].id, failure.id);
+    assert.equal(items[0].fileId, ready.file.id);
+  }
+  assert.deepEqual(await notices(martin), []);
+  ctx.db.agenda.removeAttendee(meeting.id, owner.id);
+  assert.deepEqual(await notices(paul), []);
   assert.equal((await martin('/files/' + ready.file.id + '/download')).status, 403);
   assert.equal((await anne('/files/' + ready.file.id + '/download')).status, 200);
   fs.truncateSync(path.join(root, 'uploads', ctx.db.getFileById(ready.file.id)!.path), 1);

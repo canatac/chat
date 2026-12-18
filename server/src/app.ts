@@ -15,6 +15,7 @@ import { MoveConflicts, moveDecision, planDocumentMove } from './document-moves.
 import { HttpError } from './llm/derive.js';
 import { callRequest, callSource, canTranscribe, type CallRequest } from './recordings/requests.js';
 import { RecordingProcessor, processingError } from './recordings/processing.js';
+import { FileNotices } from './file-notices.js';
 import { handleCommand } from './llm/run.js';
 import { parseCommand, supportsDocuments } from './llm/commands.js';
 import { restoreDocumentIssue, type DocumentIssue } from './documents/issues.js';
@@ -276,7 +277,11 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     };
   }
 
+  let liveRecording: string | undefined;
   function broadcastCall(): void {
+    const previous = liveRecording;
+    liveRecording = activeCall?.recording?.id;
+    if (previous && previous !== liveRecording && !finalizingTakes.has(previous)) fileNotices.wait(previous);
     broadcast({ type: 'call', call: serializeCall() });
   }
 
@@ -484,7 +489,10 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   }
 
   async function processAudio(file: FileRow, automaticReport = false) {
-    if (!sttConfigured(config)) return;
+    if (!sttConfigured(config)) {
+      fileNotices.file(file, 'added', 'done');
+      return;
+    }
     let transcript: FileRow;
     try {
       transcript = await processor.transcribe(file, file.user_id, 'automatic');
@@ -612,7 +620,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     }
     if (!canUseCall(activeCall.row, req)) { res.status(403).json({ error: 'Cet appel est réservé aux participants invités.' }); return; }
     const userId = req.user?.id ?? -1;
-    if (activeCall.row.meeting_id !== null) db.agenda.attend(activeCall.row.id, userId);
+    db.agenda.attend(activeCall.row.id, userId);
     activeCall.participants.add(userId);
     broadcastCall();
     res.json({ call: serializeCall() });
@@ -795,7 +803,10 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
 
   async function indexUploadedDocument(file: FileRow): Promise<void> {
     if (file.document_status === 'media') trackTask(processAudio(file));
-    else config.documents!.enqueue(db, file.id);
+    else {
+      config.documents!.enqueue(db, file.id);
+      fileNotices.document(db.getFileById(file.id)!);
+    }
   }
 
   app.get('/api/documents/resources', (_req, res) => {
@@ -816,6 +827,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   app.post('/api/files/:id/analyze', (req, res) => {
     try {
       config.documents!.enqueue(db, Number(req.params.id));
+      fileNotices.document(db.getFileById(Number(req.params.id))!);
       docsChanged();
       res.status(202).json({ file: toPublicFile(db.getFileById(Number(req.params.id))!) });
     } catch (error) {
@@ -1344,8 +1356,20 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     trackTask(callAssistant.consider(recording.call_id));
   });
 
+  const fileNoticeChanged = (userId: number) => notifyUser(userId, { type: 'fileNotificationsChanged' });
+  const fileNotices = new FileNotices(db, (callId) => {
+    if (callId === null) return [...new Set([...directory.listMembers(roomId).map(m => m.id), ...online.keys()])];
+    const call = db.getCallById(callId);
+    if (!call) return [];
+    const ids = new Set([call.started_by, ...db.fileNotices.attendees(callId)]);
+    if (call.meeting_id !== null) {
+      for (const member of db.agenda.attendees(call.meeting_id)) ids.add(member.id);
+    }
+    return [...ids].filter(id => mayReadCall(call, id));
+  }, fileNoticeChanged);
+
   const processor = new RecordingProcessor({
-    db, config, uploadsDir, segments: recordingSegments,
+    db, config, uploadsDir, segments: recordingSegments, notices: fileNotices,
     changed: () => broadcast({ type: 'transcriptionsChanged' }),
     saved: (userId, source, result, status) => {
       const proof = !status ? '' : ' · ' + (status.source === 'audio' ? 'Lecture de l’audio' : 'Assemblage des parties')
@@ -1367,6 +1391,27 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   function mayProcess(file: FileRow, userId: number) {
     return file.call_id === null || mayReadCall(db.getCallById(file.call_id), userId);
   }
+
+  app.get('/api/file-notifications', (req, res) => {
+    const user = req.user!.id;
+    const items = db.fileNotices.list(user).flatMap(({ resultId, ...row }) => {
+      if (row.callId !== null && !mayReadCall(db.getCallById(row.callId), user)) return [];
+      const result = resultId && db.getFileById(resultId);
+      return [{ ...row, name: row.name ?? 'Enregistrement de l’appel n°' + row.callId,
+        result: result && result.meeting_artifact && mayProcess(result, user)
+          ? { id: result.id, name: result.name, size: result.size, kind: result.meeting_artifact, mime: result.mime } : null }];
+    });
+    res.set('Cache-Control', 'no-store').json({ items });
+  });
+
+  app.patch('/api/file-notifications/read', (req, res) => {
+    const body = z.object({ ids: z.array(positiveId).min(1).max(100) }).strict().safeParse(req.body);
+    if (!body.success) { res.status(400).json({ error: 'Notifications à lire requises.' }); return; }
+    const user = req.user!.id;
+    db.transaction(() => db.fileNotices.markRead(user, body.data.ids));
+    fileNoticeChanged(user);
+    res.json({ ok: true });
+  });
 
   function ownedRecording(req: express.Request) {
     const recording = db.getRecording(String(req.params.recordingId));
@@ -1437,6 +1482,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       if (recording.file_id || finalizingTakes.has(recording.id)) throw new DocumentError(409, 'Cette prise est déjà finalisée ou en cours de finalisation.');
       if (!/^\d+$/.test(String(req.params.index))) throw new DocumentError(400, 'Numéro de segment invalide.');
       const status = await recordingSegments.append(req, recording, Number(req.params.index));
+      fileNotices.received(recording.id);
       trackTask(recordingSegments.transcribe(recording));
       res.status(status.duplicate ? 200 : 201).json(status);
     } catch (error) {
@@ -1468,6 +1514,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       if (!body.success) throw new DocumentError(400, 'Le nombre de segments est requis.');
       if (finalizingTakes.has(recording.id)) throw new DocumentError(409, 'Assemblage en cours. Réessayer dans quelques secondes.');
       id = recording.id; finalizingTakes.add(id);
+      fileNotices.assembly(recording, 'running');
       const assembled = await recordingSegments.assemble(recording, body.data.segments);
       const callRow = db.getCallById(recording.call_id)!;
       const file = db.transaction(() => {
@@ -1478,10 +1525,14 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       });
       broadcast({ type: 'message', message: serializeRoomMessage(db, db.getMessageById(file.message_id!)!) });
       docsChanged();
-      if (sttConfigured(config)) trackTask(processAudio(file, true));
-      else recordingSegments.removeSources(recording.id, assembled.path);
+      trackTask(processAudio(file, true));
+      if (!sttConfigured(config)) recordingSegments.removeSources(recording.id, assembled.path);
       res.status(201).json({ file: toPublicFile(file), transcriptPending: sttConfigured(config) });
-    } catch (error) { res.status(error instanceof DocumentError ? error.statusCode : 500).json({ error: error instanceof DocumentError ? error.message : 'Finalisation impossible. Les segments restent conservés ; réessayer.' }); }
+    } catch (error) {
+      const take = id && db.getRecording(id);
+      if (take && !take.file_id) fileNotices.assembly(take, 'failed');
+      res.status(error instanceof DocumentError ? error.statusCode : 500).json({ error: error instanceof DocumentError ? error.message : 'Finalisation impossible. Les segments restent conservés ; réessayer.' });
+    }
     finally { if (id) finalizingTakes.delete(id); }
   });
 
@@ -1827,11 +1878,12 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   }
   config.documents!.register(db, uploadsDir, (id) => {
     const file = db.getFileById(id);
+    if (file) fileNotices.document(file);
     if (file) broadcast({ type: 'documentAnalysis', file: toPublicFile(file) });
     docsChanged();
   });
   return { app, db, broadcast, connect, onlineUserIds, activateContact, removeMember, revokeSessions, archive, guard, integrationNotification,
-    commandsDone: async () => { while (commandTasks.size) await Promise.allSettled([...commandTasks]); await recordingSegments.close(); } };
+    commandsDone: async () => { fileNotices.close(); while (commandTasks.size) await Promise.allSettled([...commandTasks]); await recordingSegments.close(); } };
 }
 
 export function createServer(config: Config, dataDir: string, analyzer?: AnalyzerFactory): ServerContext {

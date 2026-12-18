@@ -8,6 +8,7 @@ import type { Mention, MentionKind } from './mentions.js';
 import type { DocumentIssue } from './documents/issues.js';
 import { isAudioMime } from './llm/stt.js';
 import { RecordingStore } from './recordings/store.js';
+import { FileNoticeStore } from './file-notices.js';
 import { MiniAppStore } from './miniapps/store.js';
 import { IntegrationError } from './integrations/store.js';
 import { CalendarStore } from './calendar/store.js';
@@ -162,6 +163,7 @@ export class DB {
   readonly receipts: MessageReceipts;
   readonly security: SecurityStore;
   readonly recordingSegments: RecordingStore;
+  readonly fileNotices: FileNoticeStore;
   readonly miniApps: MiniAppStore;
 
   constructor(dataDir: string, newBotId: number | null = null) {
@@ -324,6 +326,7 @@ export class DB {
     this.receipts = new MessageReceipts(this.db);
     this.security = new SecurityStore(this.db);
     this.recordingSegments = new RecordingStore(this.db);
+    this.fileNotices = new FileNoticeStore(this.db);
     this.miniApps = new MiniAppStore(this.db);
   }
 
@@ -572,7 +575,7 @@ export class DB {
       const info = this.db.prepare('INSERT INTO calls (title, started_by, started_at, meeting_id) VALUES (?, ?, ?, ?)')
         .run(title, userId, Date.now(), meetingId);
       const id = Number(info.lastInsertRowid);
-      if (meetingId !== null) this.agenda.attend(id, userId);
+      this.agenda.attend(id, userId);
       return this.getCallById(id)!;
     });
   }
