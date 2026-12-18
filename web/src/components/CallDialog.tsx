@@ -56,6 +56,7 @@ interface Props {
   agendaRevision: number;
   onRead: (file: MeetingArtifact) => void;
   onCallChange: (call: CallInfo | null) => void;
+  bell: ReactNode;
   chat: (visible: boolean, onRetract: () => void) => ReactNode;
 }
 
@@ -74,7 +75,7 @@ interface PeerVideo {
 
 type RecStatus = 'idle' | 'recording' | 'uploading' | 'done' | 'error';
 
-export default function CallDialog({ open, onClose, user, users, socket, call, requestedMeeting, agendaRevision, onRead, onCallChange, chat }: Props) {
+export default function CallDialog({ open, onClose, user, users, socket, call, requestedMeeting, agendaRevision, onRead, onCallChange, bell, chat }: Props) {
   const [title, setTitle] = useState('');
   const [joined, setJoined] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -479,6 +480,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
       <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, overflowWrap: 'anywhere' }}>
         <PhoneIcon color="primary" />
         <Typography component="span" sx={{ flex: 1, minWidth: 0, fontWeight: 700 }}>{visibleCall ? `Appel en cours${visibleCall.title ? ` — ${visibleCall.title}` : ''}` : meeting?.title ?? "Appel d'équipe"}</Typography>
+        {open && bell}
         {joined && <>
           <Tooltip title={chatOpen ? 'Rétracter le chat' : 'Afficher le chat'}><IconButton aria-label={chatOpen ? 'Rétracter le chat' : 'Afficher le chat'} aria-expanded={chatOpen} aria-controls="call-discussion" onClick={() => setChatOpen((value) => !value)}><ChatOutlinedIcon /></IconButton></Tooltip>
           <Tooltip title={expanded ? 'Quitter le plein écran' : 'Plein écran'}><IconButton aria-label={expanded ? 'Quitter le plein écran' : 'Plein écran'} onClick={() => void toggleFullscreen()}>{expanded ? <FullscreenExitIcon /> : <FullscreenIcon />}</IconButton></Tooltip>

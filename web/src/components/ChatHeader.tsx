@@ -68,6 +68,21 @@ const actionStyle = {
   '&:hover': { bgcolor: chatColors.accentSoft, color: chatColors.accent },
 };
 
+export function NotificationBell({ unreadNotifications, notificationsOpen, onNotifications }:
+  Pick<Props, 'unreadNotifications' | 'notificationsOpen' | 'onNotifications'>) {
+  const notificationLabel = unreadNotifications
+    ? `Notifications, ${unreadNotifications} non lue${unreadNotifications === 1 ? '' : 's'}` : 'Notifications';
+  return (
+    <Tooltip title="Notifications">
+      <Button aria-label={notificationLabel} aria-expanded={notificationsOpen} aria-haspopup="dialog" onClick={onNotifications} sx={actionStyle}>
+        <Badge badgeContent={unreadNotifications} max={99} color="error" aria-hidden="true">
+          <NotificationsNoneRoundedIcon fontSize="small" />
+        </Badge>
+      </Button>
+    </Tooltip>
+  );
+}
+
 export default function ChatHeader({
   roomName, user, users, onlineIds, connection, hasCall, onCall, onDocuments, onMiniApps, onAdmin, onStats, onSecurity, onLogout,
   pendingInvitations, agendaOpen, onAgenda, unreadNotifications, notificationsOpen, onNotifications,
@@ -75,8 +90,6 @@ export default function ChatHeader({
 }: Props) {
   const [accountAnchor, setAccountAnchor] = useState<HTMLElement | null>(null);
   const callLabel = hasCall ? 'Appel en cours' : "Appel d'équipe";
-  const notificationLabel = unreadNotifications
-    ? `Notifications, ${unreadNotifications} non lue${unreadNotifications === 1 ? '' : 's'}` : 'Notifications';
   const closeAccount = () => setAccountAnchor(null);
 
   return (
@@ -149,13 +162,7 @@ export default function ChatHeader({
               <AppsOutlinedIcon fontSize="small" /><Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>Mini-apps</Box>
             </Button>
           </Tooltip>
-          <Tooltip title="Notifications">
-            <Button aria-label={notificationLabel} aria-expanded={notificationsOpen} aria-haspopup="dialog" onClick={onNotifications} sx={actionStyle}>
-              <Badge badgeContent={unreadNotifications} max={99} color="error" aria-hidden="true">
-                <NotificationsNoneRoundedIcon fontSize="small" />
-              </Badge>
-            </Button>
-          </Tooltip>
+          <NotificationBell unreadNotifications={unreadNotifications} notificationsOpen={notificationsOpen} onNotifications={onNotifications} />
           <PresenceMenu users={users} onlineIds={onlineIds}
             onManage={user.role === 'admin' || user.role === 'superadmin' ? onAdmin : undefined} />
           <Box sx={{ height: 24, borderLeft: '1px solid ' + chatColors.border, mx: { xs: 0.3, sm: 0.75 } }} />

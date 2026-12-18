@@ -201,6 +201,18 @@ export interface NotificationPage {
   nextBefore: number | null;
 }
 
+export interface FileNotice {
+  id: number;
+  fileId: number | null;
+  callId: number | null;
+  name: string;
+  state: 'running' | 'done' | 'failed';
+  stage: 'added' | 'queued' | 'analysis' | 'upload' | 'assembly' | 'transcription' | 'report' | 'summary';
+  updatedAt: number;
+  readAt: number | null;
+  result: MeetingArtifact | null;
+}
+
 export interface FileItem {
   callId?: number | null;
   sourceFileId?: number | null;

@@ -529,11 +529,13 @@ test('au toucher, suggère les alias puis retrouve un ancien message depuis une 
       const headers = { Authorization: 'Bearer ' + colleague.token };
       const received = await page.request.get(base + '/api/notifications', { headers });
       expect((await received.json()).unread).toBe(1);
+      // L’auteur reçoit le résultat du fichier, sa collègue reçoit aussi la mention.
+      await expect(bell).toHaveAccessibleName('Notifications, 1 non lue');
 
       const posted = await page.request.post(base + '/api/messages', { headers, data: { content: 'Annonce @room à retrouver dans l’historique.' } });
       expect(posted.status()).toBe(201);
       const { message } = await posted.json() as { message: { id: number } };
-      await expect(bell).toHaveAccessibleName('Notifications, 1 non lue');
+      await expect(bell).toHaveAccessibleName('Notifications, 2 non lues');
       for (let index = 1; index <= 64; index++) db.insertMessage(colleague.user.id, 'Plus récent ' + index);
       await page.reload();
       await expect(timeline.getByText('Plus récent 64', { exact: true })).toBeInViewport();
@@ -541,18 +543,20 @@ test('au toucher, suggère les alias puis retrouve un ancien message depuis une 
 
       await bell.tap();
       const notifications = page.getByRole('dialog', { name: 'Notifications' });
+      await expect(notifications.getByRole('article', { name: 'Notes.txt' })).toContainText('Fichier analysé');
       await expect(notifications.getByRole('button', { name: /Noémie a mentionné le salon/ })).toBeVisible();
       const fit = await notifications.evaluate((element) => element.scrollWidth <= element.clientWidth + 1);
       expect(fit).toBeTruthy();
       await notifications.getByRole('button', { name: /Noémie a mentionné le salon/ }).tap();
       await expect(notifications).toBeHidden();
       await expect(timeline.locator(`[data-message-id="${message.id}"] [data-mention="room"]`)).toBeInViewport();
-      await expect(bell).toHaveAccessibleName('Notifications');
+      // Lire la mention ne doit pas acquitter le fichier.
+      await expect(bell).toHaveAccessibleName('Notifications, 1 non lue');
       await page.getByRole('button', { name: 'Derniers messages' }).tap();
       await expect(timeline.getByText('Plus récent 64', { exact: true })).toBeInViewport();
 
       await page.request.post(base + '/api/messages', { headers, data: { content: 'Autre mention @Camille.' } });
-      await expect(bell).toHaveAccessibleName('Notifications, 1 non lue');
+      await expect(bell).toHaveAccessibleName('Notifications, 2 non lues');
       await bell.tap();
       await notifications.getByRole('button', { name: 'Tout marquer comme lu' }).tap();
       await expect(notifications.getByText('0 non lues', { exact: true })).toBeVisible();

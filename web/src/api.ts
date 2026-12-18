@@ -1,6 +1,6 @@
 import type { AdminStats, CallInfo, DocumentIds, FileEvent, FileFilters, FileItem, FileSort, Folder, Mention, MentionNotification, Message, MessageFile, MoveConflict, MoveDecision, NotificationPage, Room, RoomInvitation, RoomMember, RoomSession, User } from './types';
 import type { AgendaAssistantResponse, Meeting, MeetingInput, MeetingResponse, RecentRecording } from './types';
-import type { MessageReceipt, UnreadMessages } from './types';
+import type { FileNotice, MessageReceipt, UnreadMessages } from './types';
 import type { SecurityPolicy, SecurityState } from './types';
 import type { DocumentServiceHealth } from './types';
 import type { MiniAppSummary, MiniAppDetail, MiniAppAnswers } from './types';
@@ -223,6 +223,10 @@ export const api = {
     req<{ message: Message }>('/api/messages', { method: 'POST', body: JSON.stringify({ content, ...(mentions.length ? { mentions } : {}), ...(fileIds.length ? { fileIds } : {}) }) }),
   notifications: (before?: number, signal?: AbortSignal) =>
     req<NotificationPage>('/api/notifications' + (before === undefined ? '' : '?before=' + before), { signal }),
+  fileNotifications: (signal: AbortSignal) =>
+    req<{ items: FileNotice[] }>('/api/file-notifications', { signal, cache: 'no-store' }),
+  readFileNotifications: (ids: number[]) =>
+    req<{ ok: boolean }>('/api/file-notifications/read', { method: 'PATCH', body: JSON.stringify({ ids }) }),
   notification: (id: number, signal?: AbortSignal) =>
     req<{ notification: MentionNotification }>('/api/notifications/' + id, { signal }),
   readNotifications: (selection: { id: number } | { through: number }) =>
