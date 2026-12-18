@@ -1,3 +1,5 @@
+**Enregistrement introuvable** — [Récupérer les segments reçus et vérifier la durée sans redémarrage](docs/tickets/CHAT-CALL-004.md).
+
 **Copier et partager** — [Messages, comptes rendus, WhatsApp et partage depuis le téléphone](docs/chatroom-copier-partager.md).
 
 **Déploiement depuis GitHub** — [Mettre à jour la VM après fusion dans master](docs/chatroom-cr-par-date.md#déployer-depuis-github).
