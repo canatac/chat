@@ -405,3 +405,50 @@ export interface AdminStats {
     byDay: { day: string; calls: number; tokens: number; costUsd: number }[];
   };
 }
+
+export interface LivePassage {
+  id: string;
+  at: number;
+  author: string | null;
+  text: string | null;
+  failed: number;
+}
+
+export interface LiveDecision {
+  texte: string;
+  source: string;
+  confirme: boolean;
+  editedBy?: string;
+}
+
+export interface LiveAction extends Omit<LiveDecision, 'texte'> {
+  action: string;
+  responsable: string | null;
+  echeance: string | null;
+}
+
+export interface LiveMeeting {
+  passages: LivePassage[];
+  stats: { segments: number; transcribed: number; failed: number };
+  draft: {
+    revision: number;
+    updatedAt: number;
+    synthese: string;
+    decisions: LiveDecision[];
+    actions: LiveAction[];
+  };
+  question: string | null;
+  enabled: boolean;
+  stt: boolean;
+  llm: boolean;
+  status: 'waiting' | 'updating' | 'blocked' | 'error';
+}
+
+export interface LiveEdit {
+  revision: number;
+  section: 'decisions' | 'actions';
+  index: number;
+  text: string;
+  claim?: boolean;
+  deadline?: string;
+}

@@ -1,3 +1,5 @@
+import GraphicEqIcon from '@mui/icons-material/GraphicEq';
+import MeetingLive from './MeetingLive';
 import ChatOutlinedIcon from '@mui/icons-material/ChatOutlined';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
@@ -31,6 +33,7 @@ import {
   TextField,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from '@mui/material';
 import { useCallback, useEffect, useRef, useState, useMemo, type ReactNode } from 'react';
 import { api } from '../api';
@@ -97,6 +100,8 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
   const [meetingDetails, setMeetingDetails] = useState<Meeting>();
   const [managingParticipants, setManagingParticipants] = useState(false);
   const [chatOpen, setChatOpen] = useState(() => window.innerWidth >= 900);
+  const desktop = useMediaQuery('(min-width:900px)');
+  const [liveOpen, setLiveOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   // null suit le premier écran reçu. La mosaïque reste un choix explicite.
   const [focusedVideo, setFocusedVideo] = useState<string | null>(null);
@@ -245,6 +250,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
     session.leave();
     playback.clear();
     setJoined(false);
+    setLiveOpen(false);
     setMuted(false);
     setPeerAudios([]);
     setPeerVideos([]);
@@ -448,6 +454,15 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
     setExpanded(false); onClose();
   };
 
+  // En audio le direct occupe la place libre sous les commandes. Avec la
+  // vidéo, il partage le volet latéral avec le chat, sans masquer le flux.
+  const sidePanel = !desktop || sharing || videos.length > 0;
+  const showLive = joined && liveOpen && !!visibleCall;
+  const showChat = joined && chatOpen && (!showLive || !sidePanel);
+  useEffect(() => {
+    if (joined && rec && desktop && !sidePanel) setLiveOpen(true);
+  }, [joined, rec?.id]);
+
   const recChip = () => {
     if (rec) {
       const current = rec.id === uploadRef.current?.recordingId;
@@ -478,16 +493,26 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
     <Dialog open={open} onClose={closeDialog} fullWidth maxWidth={joined ? "xl" : "md"} fullScreen={expanded} keepMounted
       slotProps={{ paper: { ref: paper, sx: { m: expanded ? 0 : { xs: 1, sm: 3 }, width: expanded ? '100%' : { xs: 'calc(100% - 16px)', sm: '100%' }, height: joined ? expanded ? '100dvh' : 'calc(100dvh - 48px)' : undefined, maxHeight: expanded ? '100dvh' : undefined } } }}>
       <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, overflowWrap: 'anywhere' }}>
-        <PhoneIcon color="primary" />
-        <Typography component="span" sx={{ flex: 1, minWidth: 0, fontWeight: 700 }}>{visibleCall ? `Appel en cours${visibleCall.title ? ` — ${visibleCall.title}` : ''}` : meeting?.title ?? "Appel d'équipe"}</Typography>
+        <PhoneIcon color="primary" sx={{ display: { xs: joined ? "none" : "block", sm: "block" } }} />
+        <Typography component="span" noWrap title={visibleCall?.title} sx={{ flex: 1, minWidth: 0, fontWeight: 700 }}>{visibleCall ? `Appel en cours${visibleCall.title ? ` — ${visibleCall.title}` : ''}` : meeting?.title ?? "Appel d'équipe"}</Typography>
         {open && bell}
         {joined && <>
-          <Tooltip title={chatOpen ? 'Rétracter le chat' : 'Afficher le chat'}><IconButton aria-label={chatOpen ? 'Rétracter le chat' : 'Afficher le chat'} aria-expanded={chatOpen} aria-controls="call-discussion" onClick={() => setChatOpen((value) => !value)}><ChatOutlinedIcon /></IconButton></Tooltip>
+          <Button size="small" variant={showLive ? 'contained' : 'outlined'} startIcon={<GraphicEqIcon />}
+            aria-label="Réunion en direct" aria-expanded={showLive} aria-controls="call-live"
+            sx={{ textTransform: 'none', minHeight: 36 }} onClick={() => setLiveOpen(value => !value)}>Direct</Button>
+          <Tooltip title={showChat ? 'Rétracter le chat' : 'Afficher le chat'}><IconButton aria-label={showChat ? 'Rétracter le chat' : 'Afficher le chat'} aria-expanded={showChat} aria-controls="call-discussion" onClick={() => {
+            if (sidePanel) setLiveOpen(false);
+            setChatOpen(!showChat);
+          }}><ChatOutlinedIcon /></IconButton></Tooltip>
           <Tooltip title={expanded ? 'Quitter le plein écran' : 'Plein écran'}><IconButton aria-label={expanded ? 'Quitter le plein écran' : 'Plein écran'} onClick={() => void toggleFullscreen()}>{expanded ? <FullscreenExitIcon /> : <FullscreenIcon />}</IconButton></Tooltip>
         </>}
       </DialogTitle>
-      <DialogContent dividers sx={{ p: 0, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: joined && chatOpen ? 'minmax(0, 1fr) 380px' : 'minmax(0, 1fr)' }, position: 'relative', minHeight: 0 }}>
-      <Box sx={{ p: { xs: 1, sm: 2 }, overflowY: 'auto', minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      <DialogContent dividers sx={{ p: 0, display: 'grid', position: 'relative', minHeight: 0,
+        gridTemplateColumns: !desktop ? 'minmax(0, 1fr)' : showLive && sidePanel ? 'minmax(0, 1fr) clamp(360px, 42%, 650px)'
+          : showChat ? 'minmax(0, 1fr) 380px' : 'minmax(0, 1fr)',
+        gridTemplateRows: showLive && !sidePanel ? 'auto minmax(0, 1fr)' : 'minmax(0, 1fr)' }}>
+      <Box sx={{ p: { xs: 1, sm: 2 }, overflowY: 'auto', minWidth: 0, minHeight: 0,
+        maxHeight: showLive && !sidePanel ? '36dvh' : undefined, display: 'flex', flexDirection: 'column' }}>
         {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
         {recStatus === 'uploading' && <Alert severity="info" role="status" sx={{ mb: 1 }}>
           Sauvegarde de l’enregistrement en cours. Gardez cet onglet ouvert jusqu’à la confirmation.
@@ -572,7 +597,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
                       <Button key={v.key} size="small" onClick={() => setFocusedVideo(v.key)}>Voir {v.label}</Button>)}
                   </Box>
                   <CallVideo key={selectedVideo.key} stream={selectedVideo.stream} label={selectedVideo.label} large />
-                </Box> : <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))', gap: 1, mb: 2 }}>
+                </Box> : <Box sx={{ display: showLive && !sidePanel ? 'none' : 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))', gap: 1, mb: 2 }}>
                   {videos.map((video) => <CallVideo key={video.key} stream={video.stream} label={video.label} onExpand={() => setFocusedVideo(video.key)} />)}
                   {!videos.length && <Alert severity="info">{sharing
                     ? 'Aperçu masqué pour éviter de répéter la fenêtre partagée. Les participants voient toujours votre écran.'
@@ -625,8 +650,14 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
         )}
         {open && !call && !joined && recStatus !== 'uploading' && <RecentRecordings socket={socket} meetingId={requestedMeeting?.id} />}
       </Box>
-      <Box id="call-discussion" sx={{ display: joined && chatOpen ? 'block' : 'none', position: { xs: 'absolute', md: 'relative' }, insetBlock: 0, right: 0, width: { xs: 'min(100%, 420px)', md: 'auto' }, height: '100%', minHeight: 0, minWidth: 0, zIndex: 2, borderLeft: '1px solid #dce6e5', boxShadow: { xs: '-8px 0 24px #0002', md: 'none' } }}>
-        {chat(open && joined && chatOpen, () => setChatOpen(false))}
+      {showLive && visibleCall && <Box id="call-live" sx={{ minWidth: 0, minHeight: 0, bgcolor: 'white',
+        p: { xs: 0, md: 1 }, position: desktop ? 'relative' : 'absolute', inset: 0, zIndex: 3,
+        gridRow: sidePanel ? 1 : 2, gridColumn: desktop && sidePanel ? 2 : 1 }}>
+        {open && <MeetingLive key={visibleCall.id} callId={visibleCall.id} recording={!!rec} socket={socket}
+          name={user.name} onClose={() => setLiveOpen(false)} />}
+      </Box>}
+      <Box id="call-discussion" sx={{ gridRow: '1 / -1', gridColumn: desktop ? 2 : 1, display: showChat ? 'block' : 'none', position: { xs: 'absolute', md: 'relative' }, insetBlock: 0, right: 0, width: { xs: 'min(100%, 420px)', md: 'auto' }, height: '100%', minHeight: 0, minWidth: 0, zIndex: 2, borderLeft: '1px solid #dce6e5', boxShadow: { xs: '-8px 0 24px #0002', md: 'none' } }}>
+        {chat(open && showChat, () => setChatOpen(false))}
       </Box>
       </DialogContent>
       <DialogActions sx={{ flexWrap: 'wrap' }}>

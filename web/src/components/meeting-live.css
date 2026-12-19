@@ -1,0 +1,65 @@
+.meeting-live {
+  container: meeting / inline-size;
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  color: #142f33;
+  font: 14px/1.45 "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  overflow-wrap: anywhere;
+  background: white;
+  border: 1px solid #dce7e7;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.meeting-live header, .meeting-live .live-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+}
+.meeting-live header { padding-block: 6px; background: #312a46; color: white; }
+.meeting-live header > svg { color: #9de3d5; }
+.meeting-live small { font-size: 12px; color: #52666d; }
+.meeting-live header small { color: #e6deef; }
+.meeting-live strong { font-weight: 650; flex: 1; }
+.meeting-live p { margin: 4px 0; white-space: pre-wrap; }
+.meeting-live > p { padding: 12px; }
+.meeting-live nav { display: none; }
+.meeting-live button:not(.MuiButtonBase-root) { font: inherit; background: transparent; color: inherit; cursor: pointer; border: 0; }
+.meeting-live .live-columns {
+  flex: 1;
+  display: grid;
+  min-height: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+}
+.meeting-live .live-columns > section { min-height: 0; display: flex; flex-direction: column; }
+.meeting-live .live-notes { background: #f8f6fc; border-left: 1px solid #e1dbec; }
+.meeting-live .live-notes > .live-line, .meeting-live h4 { color: #674497; }
+.meeting-live h4 { text-transform: uppercase; margin: 12px 0 2px; font-size: 12px; letter-spacing: .04em; }
+.meeting-live .live-scroll { overflow: auto; overscroll-behavior: contain; padding: 0 14px 14px; min-height: 0; }
+.meeting-live .live-passage { margin: 2px -6px 6px; padding: 6px 8px; border-left: 3px solid transparent; border-radius: 8px; }
+.meeting-live .live-passage p { margin: 1px 0; }
+.meeting-live .live-passage.selected { background: #e6f5f1; border-color: #087166; outline: none; }
+.meeting-live .live-line > .live-source, .meeting-live .live-item > .live-source {
+  display: flex; align-items: center; gap: 4px; background: white; color: #68479e;
+  padding: 4px 8px; border: 1px solid #ded5ee; border-radius: 8px; font-size: 12px; font-weight: 600;
+}
+.meeting-live .live-item > .live-source { margin-top: 6px; min-height: 32px; }
+.meeting-live .live-item > .live-source:is(:hover,[aria-pressed=true]) { color: #11655c; border-color: currentColor; }
+.meeting-live .live-item { padding: 2px 0 10px; border-bottom: 1px solid #dfd8ec; }
+.meeting-live .live-item .live-line { padding: 2px 0; }
+.meeting-live .live-item .live-line button { margin-left: auto; }
+.meeting-live .live-ok, .meeting-live .live-review { padding: 3px 7px; border-radius: 6px; font-weight: 600; font-size: 12px; }
+.meeting-live .live-ok { color: #10665c; background: #e0f4ee; }
+.meeting-live .live-review { color: #894a00; background: #fff0d6; }
+.meeting-live form { display: grid; gap: 10px; padding: 16px 10px 10px; background: white; border: 1px solid #dcd0ee; border-radius: 8px; }
+@container meeting (width < 590px) {
+  .meeting-live nav { display: flex; }
+  .meeting-live nav button:not(.MuiButtonBase-root) { flex: 1; min-height: 44px; font-weight: 600; border-bottom: 2px solid #dce7e7; }
+  .meeting-live nav button[aria-pressed=true]:not(.MuiButtonBase-root) { color: #11655c; border-color: currentColor; background: #e5f3ef; }
+  .meeting-live .live-columns { grid-template-columns: minmax(0, 1fr); }
+  .meeting-live[data-tab=speech] .live-notes, .meeting-live[data-tab=notes] .live-speech { display: none; }
+  .meeting-live .live-item > .live-source, .meeting-live .live-item .live-line button { min-height: 42px; min-width: 42px; }
+}
