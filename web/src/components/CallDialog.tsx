@@ -307,7 +307,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
         });
         uploadRef.current = upload;
         setRecordingProgress({ saved: 0, queuedBytes: 0, transcribed: 0 });
-        session.startRecording((blob) => upload.push(blob));
+        session.startRecording((blob) => upload.push(blob), recNow.segmentSeconds);
         localRecordingIdRef.current = recNow.id;
         setNote(null); setRecStatus('recording');
       } catch (err) {

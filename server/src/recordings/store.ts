@@ -80,6 +80,26 @@ export class RecordingStore {
     return this.db.prepare('SELECT * FROM recording_segments WHERE recording_id = ? ORDER BY idx').all(id) as unknown as RecordingSegment[];
   }
 
+  // Le chemin fréquent (dépôt et progression) ne recharge pas le texte de toute la réunion.
+  status(id: string) {
+    return this.db.prepare(`SELECT COUNT(*) AS segments, COALESCE(SUM(size),0) AS bytes,
+      COUNT(transcript) AS transcribed, COUNT(error) AS failed
+      FROM recording_segments WHERE recording_id=?`).get(id) as unknown as {
+      segments: number; bytes: number; transcribed: number; failed: number;
+    };
+  }
+
+  matches(id: string, index: number, hash: string, size: number) {
+    return !!this.db.prepare('SELECT 1 FROM recording_segments WHERE recording_id=? AND idx=? AND hash=? AND size=?')
+      .get(id, index, hash, size);
+  }
+
+  nextPending(id: string, last: number, retry: boolean) {
+    return this.db.prepare(`SELECT idx, path, mime FROM recording_segments
+      WHERE recording_id=? AND idx>? AND transcript IS NULL AND (? OR error IS NULL)
+      ORDER BY idx LIMIT 1`).get(id, last, Number(retry)) as Pick<RecordingSegment, 'idx' | 'path' | 'mime'> | undefined;
+  }
+
   // La vérification d’une copie ne charge jamais le texte des segments.
   manifest(id: string) {
     return this.db.prepare('SELECT idx,path,size,mime,hash FROM recording_segments WHERE recording_id=? ORDER BY idx')

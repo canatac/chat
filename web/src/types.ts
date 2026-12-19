@@ -308,6 +308,7 @@ export interface CallParticipant {
 }
 
 export interface CallRecording {
+  segmentSeconds?: number;
   id: string;
   startedBy: CallParticipant;
   startedAt: number;

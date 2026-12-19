@@ -148,6 +148,7 @@ function publicNotification(row: MentionNotificationRow) {
 }
 
 export interface CallRecording {
+  segmentSeconds: number;
   id: string;
   startedBy: PublicUser;
   startedAt: number;
@@ -271,6 +272,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       recording: activeCall.recording
         ? {
             id: activeCall.recording.id,
+            segmentSeconds: sttConfigured(config) ? config.CALL_SEGMENT_SECONDS : 60,
             startedBy: toPublicUser(db.getUserById(activeCall.recording.startedBy) as UserRow),
             startedAt: activeCall.recording.startedAt,
           }
