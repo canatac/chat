@@ -46,6 +46,7 @@ export interface CallAssistance {
 export class RecordingStore {
   constructor(private readonly db: DatabaseSync) {
     db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_recordings_call ON recordings(call_id);
       CREATE TABLE IF NOT EXISTS recording_segments (
         recording_id TEXT NOT NULL REFERENCES recordings(id),
         idx INTEGER NOT NULL,
@@ -190,7 +191,7 @@ export class RecordingStore {
     WHERE r.call_id=? AND s.rowid IN (SELECT id FROM recent UNION ALL
       SELECT CAST(substr(value,2) AS INTEGER) FROM json_each(?) WHERE value LIKE 's%')`)
       .all(callId, count, callId, refs) as unknown as Passage[];
-    const answers = this.db.prepare(`SELECT 'm'||m.id AS id, m.created_at AS at, u.name AS author,
+    const answers = this.db.prepare(`SELECT 'm'||m.id AS id, m.created_at AS at, COALESCE(u.display_name,u.name) AS author,
       substr(m.content,1,1600) AS text, 0 AS failed
       FROM call_messages c JOIN messages m ON m.id=c.message_id JOIN users u ON u.id=m.user_id
       WHERE c.call_id=? AND c.kind='answer' AND m.id IN (
@@ -198,6 +199,21 @@ export class RecordingStore {
         UNION ALL SELECT CAST(substr(value,2) AS INTEGER) FROM json_each(?) WHERE value LIKE 'm%')`)
       .all(callId, callId, refs) as unknown as Passage[];
     return [...audio, ...answers].sort((a, b) => a.at - b.at);
+  }
+
+  // Après STOP, ne jamais afficher le résultat d'une ancienne prise en
+  // attendant les derniers envois. Rester sur la même chaîne audio → TXT → CR.
+  liveDocuments(callId: number) {
+    return this.db.prepare(`WITH latest AS (
+      SELECT file_id FROM recordings WHERE call_id=? ORDER BY rowid DESC LIMIT 1
+    ), transcript AS (
+      SELECT id FROM files WHERE source_file_id=(SELECT file_id FROM latest)
+        AND call_id=? AND meeting_artifact='transcript' ORDER BY id DESC LIMIT 1
+    )
+    SELECT id, name, mime, size, call_id AS callId, source_file_id AS sourceFileId, meeting_artifact AS kind
+      FROM files WHERE call_id=? AND (id=(SELECT id FROM transcript) OR
+        id=(SELECT id FROM files WHERE source_file_id=(SELECT id FROM transcript)
+          AND meeting_artifact='report' ORDER BY id DESC LIMIT 1))`).all(callId, callId, callId);
   }
 
   liveStats(callId: number) {
@@ -242,7 +258,7 @@ export class RecordingStore {
   }
 
   writtenContext(callId: number): string {
-    const rows = this.db.prepare('SELECT u.name, m.content, c.kind FROM call_messages c JOIN messages m ON m.id = c.message_id JOIN users u ON u.id = m.user_id WHERE c.call_id = ? ORDER BY m.id DESC LIMIT 100')
+    const rows = this.db.prepare('SELECT COALESCE(u.display_name,u.name) AS name, m.content, c.kind FROM call_messages c JOIN messages m ON m.id = c.message_id JOIN users u ON u.id = m.user_id WHERE c.call_id = ? ORDER BY m.id DESC LIMIT 100')
       .all(callId) as { name: string; content: string; kind: string }[];
     return rows.reverse().map((r) => `${r.name} [${r.kind}] : ${r.content}`).join('\n').slice(-24000);
   }

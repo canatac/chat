@@ -1371,7 +1371,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     const publication = db.transaction(() => saveUserMessage(db.getBot().id, text));
     db.recordingSegments.linkMessage(callId, publication.row.id, 'question');
     publishUserMessage(publication);
-  }, liveChanged);
+  }, liveChanged, id => activeCall?.row.id === id ? activeCall.recording?.id : undefined);
   const recordingSegments = new RecordingSegments(config, db, uploadsDir, async (recording) => {
     const status = recordingSegments.status(recording.id);
     liveChanged(recording.call_id);
@@ -1540,6 +1540,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     const draft = readNotes(state?.notes);
     res.json({
       passages: store.livePassages(id, references(draft)), draft, stats: store.liveStats(id),
+      documents: activeCall?.recording ? [] : store.liveDocuments(id),
       stt: sttConfigured(config), llm: !!config.LLM_MODEL, enabled: !!state?.enabled,
       status: callAssistant.status(id), question: state?.last_question ?? null,
     });
@@ -1547,6 +1548,10 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
 
   app.patch('/api/calls/:id/live', liveMember, (req, res) => {
     const id = Number(req.params.id);
+    if (!activeCall?.recording) {
+      res.status(409).json({ error: 'La prise est terminée. Le brouillon est en lecture seule.' });
+      return;
+    }
     const change = editSchema.safeParse(req.body);
     if (!change.success) { res.status(400).json({ error: 'Correction invalide.' }); return; }
     const state = db.recordingSegments.assistance(id);
@@ -1603,6 +1608,9 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       res.status(404).json({ error: 'Aucun appel en cours' });
       return;
     }
+    if (!activeCall.participants.has(req.user!.id)) {
+      res.status(403).json({ error: 'Rejoindre cet appel pour piloter l’enregistrement.' }); return;
+    }
     if (!canUseCall(activeCall.row, req)) { res.status(403).json({ error: 'Cet appel est réservé aux participants invités.' }); return; }
     if (activeCall.recording) {
       res.status(409).json({ error: 'Enregistrement déjà en cours', call: serializeCall() });
@@ -1619,6 +1627,9 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     if (!activeCall || activeCall.row.id !== Number(req.params.id)) {
       res.status(404).json({ error: 'Aucun appel en cours' });
       return;
+    }
+    if (!activeCall.participants.has(req.user!.id)) {
+      res.status(403).json({ error: 'Rejoindre cet appel pour piloter l’enregistrement.' }); return;
     }
     if (!canUseCall(activeCall.row, req)) { res.status(403).json({ error: 'Cet appel est réservé aux participants invités.' }); return; }
     const body = z.object({ recordingId: z.string().optional() }).safeParse(req.body ?? {});

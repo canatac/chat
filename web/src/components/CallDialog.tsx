@@ -654,7 +654,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
         p: { xs: 0, md: 1 }, position: desktop ? 'relative' : 'absolute', inset: 0, zIndex: 3,
         gridRow: sidePanel ? 1 : 2, gridColumn: desktop && sidePanel ? 2 : 1 }}>
         {open && <MeetingLive key={visibleCall.id} callId={visibleCall.id} recording={!!rec} socket={socket}
-          name={user.name} onClose={() => setLiveOpen(false)} />}
+          name={user.name} onRead={onRead} onClose={() => setLiveOpen(false)} />}
       </Box>}
       <Box id="call-discussion" sx={{ gridRow: '1 / -1', gridColumn: desktop ? 2 : 1, display: showChat ? 'block' : 'none', position: { xs: 'absolute', md: 'relative' }, insetBlock: 0, right: 0, width: { xs: 'min(100%, 420px)', md: 'auto' }, height: '100%', minHeight: 0, minWidth: 0, zIndex: 2, borderLeft: '1px solid #dce6e5', boxShadow: { xs: '-8px 0 24px #0002', md: 'none' } }}>
         {chat(open && showChat, () => setChatOpen(false))}

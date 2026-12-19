@@ -149,6 +149,7 @@ test('API du direct réservée aux présents, correction signée et conflit de r
   const change = { revision: 1, section: 'actions', index: 0, text: 'Vérifier', claim: true };
   ctx.db.recordingSegments.saveEdit(1, JSON.stringify(reviseNotes(readNotes(), response, [speech])));
   assert.equal((await request(url, b)).status, 403);
+  assert.equal((await request('/calls/1/recording/stop', b, 'POST', {})).status, 403);
   assert.equal((await request(url, b, 'PATCH', change)).status, 403);
   await request('/calls/join', b, 'POST', { callId: 1 });
   assert.equal((await request(url, b, 'PATCH', { ...change, name: 'Anne' })).status, 400);
@@ -157,8 +158,29 @@ test('API du direct réservée aux présents, correction signée et conflit de r
   const view = await request(url, a);
   assert.equal(view.headers.get('cache-control'), 'no-store');
   assert.equal((await view.json() as any).draft.actions[0].responsable, 'Hugo');
+  await request('/calls/1/recording/stop', b, 'POST', {});
+  assert.equal((await request(url, b, 'PATCH', { ...change, revision: 2 })).status, 409);
   await request('/calls/leave', b, 'POST', { callId: 1 });
   assert.equal((await request(url, b)).status, 403);
   await request('/calls/end', a, 'POST', { callId: 1 });
   assert.equal((await request(url, a)).status, 403);
+});
+
+test('les citations utilisent le nom affiché et les fichiers suivent exclusivement la dernière prise de l’appel', t => {
+  const db = new DB(temp(t));
+  const owner = db.ensureActor({ id: 21, alias: 'Inès' });
+  const call = db.startCall(owner.id, 'Test');
+  const msg = db.insertMessage(owner.id, '@assistant Je prends la vérification.');
+  const store = db.recordingSegments;
+  store.linkMessage(call.id, msg.id, 'answer');
+  assert.equal(store.livePassages(call.id, [])[0].author, 'Inès');
+  assert.doesNotMatch(store.writtenContext(call.id), /account:/);
+  const audio = db.insertFile(owner.id, null, 'appel.webm', 'audio/webm', 10, 'sample', call.id);
+  db.insertRecording({ id: 'one', callId: call.id, userId: owner.id, fileId: audio.id });
+  const transcript = db.insertFile(owner.id, null, 't.txt', 'text/plain', 10, 'txt', call.id, null, 'transcript', audio.id);
+  const report = db.insertFile(owner.id, null, 'r.md', 'text/markdown', 10, 'report', call.id, null, 'report', transcript.id);
+  assert.deepEqual(store.liveDocuments(call.id).map(f => f.id).sort(), [transcript.id, report.id]);
+  db.insertRecording({ id: 'two', callId: call.id, userId: owner.id, fileId: null });
+  assert.deepEqual(store.liveDocuments(call.id), []);
+  db.close();
 });

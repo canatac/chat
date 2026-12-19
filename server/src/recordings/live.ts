@@ -31,8 +31,11 @@ const notes = z.object({
 export type Notes = z.infer<typeof notes>;
 
 export function readNotes(json?: string): Notes {
-  const saved = notes.safeParse(JSON.parse(json || '{}'));
-  return saved.success ? saved.data : { revision: 0, updatedAt: 0, publishedAt: 0, lastAnswer: 0, lastSegment: 0,
+  try {
+    const saved = notes.safeParse(JSON.parse(json || '{}'));
+    if (saved.success) return saved.data;
+  } catch { /* Ancien brouillon illisible, l'audio reste disponible. */ }
+  return { revision: 0, updatedAt: 0, publishedAt: 0, lastAnswer: 0, lastSegment: 0,
     synthese: '', decisions: [], actions: [] };
 }
 
@@ -78,6 +81,7 @@ export function reviseNotes(before: Notes, value: z.infer<typeof responseSchema>
     // Le flux audio est mixé. Une mention, un nom inventé ou une sollicitation
     // ne constituent pas une acceptation, même si le modèle affirme le contraire.
     const accepted = quote.author && row.confirme && quote.author === row.responsable
+      && value.actions.filter(item => item.source === row.source).length === 1
       && /^@assistant[,\s]+je (?:m['’]en charge|prends (?:en charge |la |le |les )|vais m['’]en occuper)/iu.test(quote.text!.trim())
       && !/[?]|\b(?:si|sauf|mais)\b/iu.test(quote.text!);
     return { ...row, responsable: accepted ? quote.author : null, confirme: !!accepted };

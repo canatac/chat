@@ -21,7 +21,8 @@ export class CallAssistant {
   private latest?: { id: number; status: Status };
   constructor(private readonly db: DB, private readonly config: Config,
     private readonly publish: (callId: number, text: string) => void,
-    private readonly changed: (callId: number) => void = () => {}) {}
+    private readonly changed: (callId: number) => void = () => {},
+    private readonly recording: (callId: number) => string | undefined = () => undefined) {}
 
   status(id: number): Status {
     return this.active.has(id) ? 'updating' : this.latest?.id === id ? this.latest.status : 'waiting';
@@ -38,11 +39,13 @@ export class CallAssistant {
     if (!stats.chars || (stats.chars - state.transcript_chars < (draft.revision ? 1 : 100) && stats.lastAnswer <= draft.lastAnswer)) return;
 
     this.active.add(callId);
+    const take = this.recording(callId);
     store.startAnalysis(callId);
     this.changed(callId);
     const current = () => {
       const now = store.assistance(callId);
-      return now?.enabled && now.owner_id === state.owner_id && now.notes === state.notes && !this.db.getCallById(callId)?.ended_at;
+      return now?.enabled && now.owner_id === state.owner_id && now.notes === state.notes
+        && take === this.recording(callId) && this.db.getCallById(callId)?.ended_at === null;
     };
     try {
       // Ne renvoyer que les derniers échanges et leurs références, même après plusieurs heures.
@@ -50,7 +53,8 @@ export class CallAssistant {
       const passages = store.livePassages(callId, refs, 24).filter(row => row.text);
       const evidence = passages.filter(row => refs.includes(row.id) ||
         Number(row.id.slice(1)) > (row.author ? draft.lastAnswer : draft.lastSegment - 2));
-      const context = JSON.stringify({ brouillon: draft,
+      const { synthese, decisions, actions } = draft;
+      const context = JSON.stringify({ brouillon: { synthese, decisions, actions },
         passages: evidence.map(row => ({ id: row.id, auteur: row.author, texte: row.text!.slice(0, 800) })) });
       const result = await askLLM(this.config, [
         { role: 'system', content: instructions },
@@ -66,6 +70,10 @@ export class CallAssistant {
       if (!current()) return;
       this.latest = { id: callId, status: 'waiting' };
       if (!value.contexteCompris) return;
+      if ([...value.decisions, ...value.actions].some(row => !evidence.some(p => p.id === row.source))) {
+        this.latest = { id: callId, status: 'error' };
+        return;
+      }
       const next = reviseNotes(draft, value, evidence);
       next.lastAnswer = stats.lastAnswer;
       next.lastSegment = Math.max(draft.lastSegment, ...evidence.filter(row => !row.author).map(row => Number(row.id.slice(1))));

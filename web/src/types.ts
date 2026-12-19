@@ -429,6 +429,7 @@ export interface LiveAction extends Omit<LiveDecision, 'texte'> {
 
 export interface LiveMeeting {
   passages: LivePassage[];
+  documents: MeetingArtifact[];
   stats: { segments: number; transcribed: number; failed: number };
   draft: {
     revision: number;

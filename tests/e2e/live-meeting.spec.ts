@@ -114,6 +114,9 @@ test('direct à deux, source, correction protégée, révision automatique et ar
     await hugo.locator('button:has(svg[data-testid="StopIcon"])').click();
     await expect.poll(() => ctx.db.listFiles(20).filter(f => f.call_id === 1).map(f => f.meeting_artifact), { timeout: 15_000 })
       .toEqual(expect.arrayContaining(['recording', 'transcript', 'report']));
+    await expect(a.getByRole('heading', { name: 'Compte rendu', exact: true })).toBeVisible();
+    await expect(a.getByText('Mise en production lundi.')).toBeVisible();
+    await expect(a.getByRole('button', { name: 'Lire la transcription complète' })).toBeVisible();
     expect(finalPrompt).toContain('Relire le pipeline');
     expect(notes).toBe(2);
     const audio = ctx.db.callFiles(1).find(f => f.meeting_artifact === 'recording')!;
