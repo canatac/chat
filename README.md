@@ -1,3 +1,5 @@
+**Réunion en direct** — [Transcription, compte rendu évolutif, corrections et installation](docs/tickets/CHAT-CALL-007.md).
+
 **Suivi des fichiers dans la cloche** — [Voir la progression, retrouver le résultat et relancer une transcription WebM](docs/tickets/CHAT-CALL-005.md).
 
 **Enregistrement introuvable** — [Récupérer les segments reçus et vérifier la durée sans redémarrage](docs/tickets/CHAT-CALL-004.md).
@@ -63,6 +65,8 @@ choix pour faire des comptes-rendus de réunion ou proposer des solutions aux pr
 2. Dans l'appel : micro on/off, **📷 caméra** (optionnelle), **🖥️ partage d'écran**, **REC**
    (enregistrement partagé de tout l'appel, pastille `REC — <nom>` synchronisée pour tous), « Quitter l'appel » ou « Terminer l'appel » (pour tout le monde).
 
+3. **Direct** ouvre la transcription et le compte rendu pendant REC. Cliquez sur un horaire pour relire la source, ou sur le crayon pour corriger une décision ou prendre une action. Le volet reste disponible pendant un partage.
+
 > **Appels depuis un téléphone / entre réseaux différents (4G ↔ box)** : le serveur **TURN (coturn)**
 > tourne dans `docker-compose`. Réglage obligatoire dans le `.env` de la VM :
 > `TURN_EXTERNAL_IP=<IP publique de la VM>`, `TURN_URLS=turn:<IP publique>:3478`,
@@ -75,7 +79,7 @@ choix pour faire des comptes-rendus de réunion ou proposer des solutions aux pr
 > (tunnel SSH `ssh -L 4000:127.0.0.1:4000 root@<IP>`).
 
 **Enregistrer → transcrire → archiver → résumer → relire**
-1. REC pendant l'appel, second clic pour arrêter (n'importe qui peut arrêter) : l'audio est envoyé au serveur, posté dans la chat
+1. REC pendant l'appel, second clic pour arrêter (tout participant peut arrêter) : l'audio est envoyé au serveur, posté dans la chat
    et déposé dans l'espace documentaire (lié à l'appel).
 2. Si le STT est configuré, la **transcription brute** est déposée automatiquement dans l'espace
    documentaire (et indexée par le RAG : interrogeable avec `@assistant`).
@@ -232,7 +236,7 @@ docker compose logs wireguard
   pas de média (son/image) même si la session démarre. `coturn` est déployé par `docker-compose`
   (ports UDP 3478 + 49160-49200 à ouvrir dans le security group Scaleway).
 - L'enregistrement se fait **côté navigateur** (mix micro local + flux distants via MediaRecorder, webm ou
-  m4a selon le navigateur) et envoyé progressivement au serveur par segments autonomes d’environ une minute : pas de serveur d'enregistrement lourd.
+  m4a selon le navigateur) et envoyé progressivement au serveur par segments autonomes de 8 secondes avec STT ou de 60 secondes sans STT, par défaut.
   Un seul enregistrement à la fois, piloté par tous les participants. **Garder l'onglet ouvert pendant l'enregistrement.**
 - Transcription via un provider **OpenAI-compatible** (`/audio/transcriptions`) — **m4a/mp3/webm acceptés
   directement, pas besoin de convertir en webm pour transcrire** :

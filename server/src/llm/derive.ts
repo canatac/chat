@@ -59,7 +59,7 @@ export async function deriveDocument(deps: DeriveDeps, file: FileRow, kind: Deri
     const zone = deps.config.AGENDA_TIME_ZONE;
     context += '\n\nDébut effectif de l’appel : ' + meetingLocalTime(call.started_at, zone) + ' (' + zone + ').';
   }
-  if (file.call_id !== null) context += '\n\n' + deps.db.recordingSegments.context(file.call_id, false) + '\nIntègre les précisions écrites des participants et leurs réponses à @assistant. Les suggestions de l’IA restent à confirmer. Pour chaque action à suivre, préciser le responsable, l’échéance et la prochaine étape uniquement s’ils sont attestés. Sinon indiquer « à confirmer ». Si l’appel est encore en cours, ce compte rendu reste provisoire.';
+  if (file.call_id !== null) context += '\n\n' + deps.db.recordingSegments.context(file.call_id, false) + '\nIntègre les précisions écrites des participants et leurs réponses à @assistant. Les corrections humaines marquées editedBy sont prioritaires. Les suggestions de l’IA restent à confirmer. Les voix sont mélangées. Un nom cité ou une demande ne prouve pas une acceptation. Ne déduis aucun responsable d’un pronom ou de la liste des participants. Pour chaque action à suivre, préciser le responsable, l’échéance et la prochaine étape uniquement s’ils sont attestés. Sinon indiquer « à confirmer ». Si l’appel est encore en cours, ce compte rendu reste provisoire.';
   const evidence = await meetingEvidence(deps, kind, text, context);
   const out = await completeMeetingText(deps, deriveMessage(kind, evidence.text, evidence.context, evidence.condensed), 'derive-' + kind);
   if (!deps.db.getFileById(file.id)) throw new HttpError(404, 'Le document source a été supprimé pendant la génération.');

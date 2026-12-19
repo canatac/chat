@@ -41,6 +41,8 @@ const envSchema = z.object({
   STT_MODEL: z.string().default('whisper-1'),
   STT_LANGUAGE: z.string().optional(),
   RECORDING_MAX_MB: z.coerce.number().int().min(1).max(5000).default(1024),
+  CALL_SEGMENT_SECONDS: z.coerce.number().int().min(5).max(60).default(8),
+  CALL_NOTES_SECONDS: z.coerce.number().int().min(30).max(180).default(40),
   STT_COST_PER_AUDIO_MIN: z.coerce.number().min(0).optional(),
   STT_MAX_FILE_MB: z.coerce.number().min(1).max(5000).default(24),
   STT_CHUNK_MINUTES: z.coerce.number().int().min(1).max(180).default(10),

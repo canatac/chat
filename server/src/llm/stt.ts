@@ -165,10 +165,11 @@ function checkCoverage(result: TranscriptionResult, seconds: number | null, part
 
 export async function transcribeFile(
   cfg: Config, filePath: string, filename: string, mime: string, onProgress?: SttProgressCb,
+  mode: 'file' | 'segment' = 'file',
 ): Promise<TranscriptionResult> {
   const limit = Math.max(cfg.RECORDING_MAX_MB, cfg.MAX_LINK_FETCH_MB, cfg.MAX_UPLOAD_MB) * 1048576;
   if (fs.statSync(filePath).size > limit) throw new Error('Média au-delà du plafond configuré.');
-  const task = () => transcribeFileBounded(cfg, filePath, filename, mime, onProgress);
+  const task = () => transcribeFileBounded(cfg, filePath, filename, mime, onProgress, mode);
   return cfg.mediaTasks ? cfg.mediaTasks.run(task) : task();
 }
 
@@ -177,7 +178,8 @@ async function transcribeFileBounded(
   filePath: string,
   filename: string,
   mime: string,
-  onProgress?: SttProgressCb,
+  onProgress: SttProgressCb | undefined,
+  mode: 'file' | 'segment',
 ): Promise<TranscriptionResult> {
   const stt = toSttConfig(cfg);
   const sizeBytes = fs.statSync(filePath).size;
@@ -229,6 +231,9 @@ async function transcribeFileBounded(
     fs.rmSync(seg, { force: true });
     release?.();
   }
+  // Un segment court peut ne contenir que du silence. Seule une réponse
+  // structurée explicitement vide est admise. La prise entière reste contrôlée.
+  if (!hasSpeech && mode === 'segment') return { text: '', durationSeconds: seconds };
   if (!hasSpeech) throw new DocumentError(422, 'Aucune parole reconnue. Vérifiez le son du média.');
   onProgress?.({ phase: 'done', segment: parts.length, totalSegments: parts.length, durationSeconds: seconds });
   return { text: parts.join('\n\n'), durationSeconds: seconds };

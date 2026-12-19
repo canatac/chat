@@ -1,3 +1,4 @@
+import type { Passage } from './live.js';
 import type { DatabaseSync } from 'node:sqlite';
 
 export interface RecordingSegment {
@@ -45,6 +46,7 @@ export interface CallAssistance {
 export class RecordingStore {
   constructor(private readonly db: DatabaseSync) {
     db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_recordings_call ON recordings(call_id);
       CREATE TABLE IF NOT EXISTS recording_segments (
         recording_id TEXT NOT NULL REFERENCES recordings(id),
         idx INTEGER NOT NULL,
@@ -80,6 +82,26 @@ export class RecordingStore {
     return this.db.prepare('SELECT * FROM recording_segments WHERE recording_id = ? ORDER BY idx').all(id) as unknown as RecordingSegment[];
   }
 
+  // Le chemin fréquent (dépôt et progression) ne recharge pas le texte de toute la réunion.
+  status(id: string) {
+    return this.db.prepare(`SELECT COUNT(*) AS segments, COALESCE(SUM(size),0) AS bytes,
+      COUNT(transcript) AS transcribed, COUNT(error) AS failed
+      FROM recording_segments WHERE recording_id=?`).get(id) as unknown as {
+      segments: number; bytes: number; transcribed: number; failed: number;
+    };
+  }
+
+  matches(id: string, index: number, hash: string, size: number) {
+    return !!this.db.prepare('SELECT 1 FROM recording_segments WHERE recording_id=? AND idx=? AND hash=? AND size=?')
+      .get(id, index, hash, size);
+  }
+
+  nextPending(id: string, last: number, retry: boolean) {
+    return this.db.prepare(`SELECT idx, path, mime FROM recording_segments
+      WHERE recording_id=? AND idx>? AND transcript IS NULL AND (? OR error IS NULL)
+      ORDER BY idx LIMIT 1`).get(id, last, Number(retry)) as Pick<RecordingSegment, 'idx' | 'path' | 'mime'> | undefined;
+  }
+
   // La vérification d’une copie ne charge jamais le texte des segments.
   manifest(id: string) {
     return this.db.prepare('SELECT idx,path,size,mime,hash FROM recording_segments WHERE recording_id=? ORDER BY idx')
@@ -104,11 +126,18 @@ export class RecordingStore {
     this.db.prepare('DELETE FROM recording_segments WHERE recording_id = ?').run(id);
   }
 
+  private forgetDraft(fileId: number) {
+    this.db.prepare(`UPDATE call_assistance SET notes='{}', transcript_chars=0, last_question=NULL
+      WHERE call_id IN (SELECT call_id FROM recordings WHERE file_id=?)`).run(fileId);
+  }
+
   forgetText(fileId: number): void {
+    this.forgetDraft(fileId);
     this.db.prepare('UPDATE recording_segments SET transcript = NULL, error = NULL WHERE recording_id IN (SELECT id FROM recordings WHERE file_id = ?)').run(fileId);
   }
 
   removeFile(fileId: number): void {
+    this.forgetDraft(fileId);
     this.db.prepare('DELETE FROM recording_segments WHERE recording_id IN (SELECT id FROM recordings WHERE file_id = ?)').run(fileId);
   }
 
@@ -147,6 +176,58 @@ export class RecordingStore {
       ORDER BY r.created_at DESC, r.rowid DESC LIMIT 20`).all() as unknown as RecentRecording[];
   }
 
+  // Fenêtre bornée, complétée par les passages plus anciens encore cités.
+  // Les identifiants n'ont de sens qu'au sein de cet appel actif.
+  livePassages(callId: number, sources: string[], count = 120): Passage[] {
+    const refs = JSON.stringify(sources);
+    const audio = this.db.prepare(`WITH recent AS (
+      SELECT s.rowid AS id FROM recordings r JOIN recording_segments s ON s.recording_id=r.id
+      WHERE r.call_id=? ORDER BY s.rowid DESC LIMIT ?
+    )
+    SELECT 's'||s.rowid AS id, COALESCE(prev.created_at, r.created_at) AS at,
+      NULL AS author, substr(s.transcript,1,2400) AS text, s.error IS NOT NULL AS failed
+    FROM recording_segments s JOIN recordings r ON r.id=s.recording_id
+    LEFT JOIN recording_segments prev ON prev.recording_id=s.recording_id AND prev.idx=s.idx-1
+    WHERE r.call_id=? AND s.rowid IN (SELECT id FROM recent UNION ALL
+      SELECT CAST(substr(value,2) AS INTEGER) FROM json_each(?) WHERE value LIKE 's%')`)
+      .all(callId, count, callId, refs) as unknown as Passage[];
+    const answers = this.db.prepare(`SELECT 'm'||m.id AS id, m.created_at AS at, COALESCE(u.display_name,u.name) AS author,
+      substr(m.content,1,1600) AS text, 0 AS failed
+      FROM call_messages c JOIN messages m ON m.id=c.message_id JOIN users u ON u.id=m.user_id
+      WHERE c.call_id=? AND c.kind='answer' AND m.id IN (
+        SELECT message_id FROM (SELECT message_id FROM call_messages WHERE call_id=? AND kind='answer' ORDER BY message_id DESC LIMIT 20)
+        UNION ALL SELECT CAST(substr(value,2) AS INTEGER) FROM json_each(?) WHERE value LIKE 'm%')`)
+      .all(callId, callId, refs) as unknown as Passage[];
+    return [...audio, ...answers].sort((a, b) => a.at - b.at);
+  }
+
+  // Après STOP, ne jamais afficher le résultat d'une ancienne prise en
+  // attendant les derniers envois. Rester sur la même chaîne audio → TXT → CR.
+  liveDocuments(callId: number) {
+    return this.db.prepare(`WITH latest AS (
+      SELECT file_id FROM recordings WHERE call_id=? ORDER BY rowid DESC LIMIT 1
+    ), transcript AS (
+      SELECT id FROM files WHERE source_file_id=(SELECT file_id FROM latest)
+        AND call_id=? AND meeting_artifact='transcript' ORDER BY id DESC LIMIT 1
+    )
+    SELECT id, name, mime, size, call_id AS callId, source_file_id AS sourceFileId, meeting_artifact AS kind
+      FROM files WHERE call_id=? AND (id=(SELECT id FROM transcript) OR
+        id=(SELECT id FROM files WHERE source_file_id=(SELECT id FROM transcript)
+          AND meeting_artifact='report' ORDER BY id DESC LIMIT 1))`).all(callId, callId, callId);
+  }
+
+  liveStats(callId: number) {
+    return this.db.prepare(`SELECT COUNT(*) AS segments, COUNT(s.transcript) AS transcribed,
+      COUNT(s.error) AS failed, COALESCE(SUM(length(s.transcript)),0) AS chars,
+      COALESCE((SELECT MAX(message_id) FROM call_messages WHERE call_id=? AND kind='answer'),0) AS lastAnswer
+      FROM recordings r JOIN recording_segments s ON s.recording_id=r.id WHERE r.call_id=?`)
+      .get(callId, callId) as unknown as {segments: number; transcribed: number; failed: number; chars: number; lastAnswer: number};
+  }
+
+  saveEdit(callId: number, notes: string) {
+    this.db.prepare('UPDATE call_assistance SET notes=? WHERE call_id=?').run(notes, callId);
+  }
+
   callTranscript(callId: number): string {
     const rows = this.db.prepare('SELECT s.transcript FROM recording_segments s JOIN recordings r ON r.id = s.recording_id WHERE r.call_id = ? AND s.transcript IS NOT NULL ORDER BY r.created_at, s.idx')
       .all(callId) as { transcript: string }[];
@@ -162,9 +243,13 @@ export class RecordingStore {
       .run(callId, userId, enabled ? 1 : 0);
   }
 
+  startAnalysis(callId: number) {
+    this.db.prepare('UPDATE call_assistance SET last_run_at=? WHERE call_id=?').run(Date.now(), callId);
+  }
+
   checkpoint(callId: number, chars: number, notes: string, question: string | null): void {
-    this.db.prepare('UPDATE call_assistance SET last_run_at = ?, transcript_chars = ?, notes = ?, last_question = COALESCE(?, last_question) WHERE call_id = ?')
-      .run(Date.now(), chars, notes, question, callId);
+    this.db.prepare('UPDATE call_assistance SET transcript_chars = ?, notes = ?, last_question = COALESCE(?, last_question) WHERE call_id = ?')
+      .run(chars, notes, question, callId);
   }
 
   linkMessage(callId: number, messageId: number, kind: 'chat' | 'answer' | 'question'): void {
@@ -173,7 +258,7 @@ export class RecordingStore {
   }
 
   writtenContext(callId: number): string {
-    const rows = this.db.prepare('SELECT u.name, m.content, c.kind FROM call_messages c JOIN messages m ON m.id = c.message_id JOIN users u ON u.id = m.user_id WHERE c.call_id = ? ORDER BY m.id DESC LIMIT 100')
+    const rows = this.db.prepare('SELECT COALESCE(u.display_name,u.name) AS name, m.content, c.kind FROM call_messages c JOIN messages m ON m.id = c.message_id JOIN users u ON u.id = m.user_id WHERE c.call_id = ? ORDER BY m.id DESC LIMIT 100')
       .all(callId) as { name: string; content: string; kind: string }[];
     return rows.reverse().map((r) => `${r.name} [${r.kind}] : ${r.content}`).join('\n').slice(-24000);
   }

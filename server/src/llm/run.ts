@@ -17,6 +17,7 @@ export interface CommandDeps {
   config: Config;
   uploadsDir: string;
   userId: number;
+  liveCallId?: number;
   postBot: (content: string) => void;
   onResponseActivity?: (active: boolean) => void;
   createMiniApp?: (prompt: string, documents: string) => Promise<void>;
@@ -84,7 +85,7 @@ export async function handleCommand(
     let docs = '';
     docs = buildDocsSection(retrieveRelevantChunks(deps.db, cmd.arg, deps.config.RAG_TOP_K));
     const call = deps.db.getActiveCall();
-    if (call) docs += '\n\n' + deps.db.recordingSegments.context(call.id);
+    if (call && call.id === deps.liveCallId) docs += '\n\n' + deps.db.recordingSegments.context(call.id);
     const messages: ChatMessage[] = [
       { role: 'system', content: buildSystemPrompt() },
       buildUserMessage(cmd, context, docs),

@@ -26,10 +26,7 @@ export class RecordingSegments {
     private readonly onTranscript: (recording: RecordingRow) => Promise<void>) {}
 
   status(id: string) {
-    const segments = this.db.recordingSegments.list(id);
-    return { segments: segments.length, bytes: segments.reduce((n, s) => n + s.size, 0),
-      transcribed: segments.filter((s) => s.transcript !== null).length,
-      failed: segments.filter((s) => s.error !== null).length };
+    return this.db.recordingSegments.status(id);
   }
 
   async append(req: Request, recording: RecordingRow, index: number) {
@@ -37,12 +34,12 @@ export class RecordingSegments {
     if (this.locks.has(id)) throw new DocumentError(409, 'Un segment de cette prise est déjà en cours d’envoi.');
     const mime = req.get('Content-Type') ?? '';
     if (!allowedAudio.test(mime)) throw new DocumentError(415, 'Un segment audio WebM, MP4, Ogg, MP3, WAV, AAC ou FLAC est requis.');
-    const existing = this.db.recordingSegments.list(id);
-    if (index > existing.length || index < 0 || !Number.isSafeInteger(index)) throw new DocumentError(409, 'Ordre des segments incorrect. Réessayer le segment attendu.');
+    const existing = this.status(id);
+    if (index > existing.segments || index < 0 || !Number.isSafeInteger(index)) throw new DocumentError(409, 'Ordre des segments incorrect. Réessayer le segment attendu.');
     const size = Number(req.get('Content-Length'));
     if (!Number.isSafeInteger(size) || size <= 0) throw new DocumentError(411, 'La taille du segment audio est requise.');
     if (size > RECORDING_SEGMENT_BYTES) throw new DocumentError(413, 'Un segment audio est limité à 64 Mio ; l’enregistrement complet peut atteindre le plafond configuré.');
-    if (index === existing.length && existing.reduce((n, s) => n + s.size, 0) + size > this.config.RECORDING_MAX_MB * MiB) {
+    if (index === existing.segments && existing.bytes + size > this.config.RECORDING_MAX_MB * MiB) {
       throw new DocumentError(413, `Enregistrement limité à ${this.config.RECORDING_MAX_MB} Mio. Les segments déjà reçus sont conservés.`);
     }
     this.locks.add(id);
@@ -61,8 +58,8 @@ export class RecordingSegments {
       await pipeline(req, counter, fs.createWriteStream(target, { flags: 'wx' }), { signal: AbortSignal.timeout(120_000) });
       if (bytes !== size) throw new DocumentError(400, 'Segment audio incomplet. Réessayer l’envoi.');
       const checksum = hash.digest('hex');
-      if (index < existing.length) {
-        if (existing[index].hash !== checksum || existing[index].size !== bytes) throw new DocumentError(409, 'Ce numéro de segment existe avec un contenu différent.');
+      if (index < existing.segments) {
+        if (!this.db.recordingSegments.matches(id, index, checksum, bytes)) throw new DocumentError(409, 'Ce numéro de segment existe avec un contenu différent.');
         return { ...this.status(id), duplicate: true };
       }
       this.db.recordingSegments.add({ recording_id: id, idx: index, path: path.basename(target), size: bytes, hash: checksum, mime });
@@ -84,16 +81,15 @@ export class RecordingSegments {
   }
 
   private async transcribePending(recording: RecordingRow, retry: boolean) {
-    const attempted = new Set<number>();
+    let last = -1;
     for (;;) {
-      const segment = this.db.recordingSegments.list(recording.id)
-        .find((s) => s.transcript === null && (retry || s.error === null) && !attempted.has(s.idx));
+      const segment = this.db.recordingSegments.nextPending(recording.id, last, retry);
       if (!segment || this.closed) return;
       // Une erreur n'est réessayée qu'une fois par demande explicite.
-      attempted.add(segment.idx);
+      last = segment.idx;
       try {
         const mime = segment.mime.split(';')[0].trim().toLowerCase();
-        const result = await transcribeFile(this.config, path.join(this.uploadsDir, segment.path), 'segment-' + segment.idx + '.' + audioExtension(mime), mime);
+        const result = await transcribeFile(this.config, path.join(this.uploadsDir, segment.path), 'segment-' + segment.idx + '.' + audioExtension(mime), mime, undefined, 'segment');
         this.db.recordingSegments.transcribed(recording.id, segment.idx, result.text, result.durationSeconds);
         this.db.insertUsage({ userId: recording.user_id, messageId: null, command: 'stt-segment', provider: this.config.STT_PROVIDER,
           model: this.config.STT_MODEL, promptTokens: 0, completionTokens: 0, totalTokens: 0,

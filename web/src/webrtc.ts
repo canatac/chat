@@ -442,7 +442,7 @@ export class CallSession {
     }
   }
 
-  startRecording(onSegment: (blob: Blob) => void): void {
+  startRecording(onSegment: (blob: Blob) => void, segmentSeconds = 60): void {
     if (this.recorder) return;
     this.lastMimeType = this.pickRecorderMimeType();
     if (!this.lastMimeType && typeof MediaRecorder !== 'undefined') {
@@ -461,10 +461,10 @@ export class CallSession {
     }
     this.onSegmentCallback = onSegment;
     this.recordingFinishing = false;
-    this.startRecordingSegment();
+    this.startRecordingSegment(Math.min(60, Math.max(5, segmentSeconds)) * 1000);
   }
 
-  private startRecordingSegment(previous?: MediaRecorder): void {
+  private startRecordingSegment(interval: number, previous?: MediaRecorder): void {
     if (!this.recordDest || this.recordingFinishing) return;
     const chunks: Blob[] = [];
     const recorder = new MediaRecorder(this.recordDest.stream, { ...(this.lastMimeType ? { mimeType: this.lastMimeType } : {}), audioBitsPerSecond: 64_000 });
@@ -476,7 +476,7 @@ export class CallSession {
       // La prise suivante démarre avant l'arrêt de la précédente : pas de trou
       // de capture lors du découpage, au prix d'un très bref recouvrement.
       if (previous && previous.state !== 'inactive') previous.stop();
-      if (!this.recordingFinishing) this.recordingTimer = window.setTimeout(() => this.startRecordingSegment(recorder), 60_000);
+      if (!this.recordingFinishing) this.recordingTimer = window.setTimeout(() => this.startRecordingSegment(interval, recorder), interval);
     };
     recorder.onstop = () => {
       const blob = new Blob(chunks, { type: recorder.mimeType || this.lastMimeType });
