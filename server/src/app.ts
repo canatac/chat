@@ -33,6 +33,7 @@ import { AIGuard, type AnalyzerFactory } from './security/ai-guard.js';
 import { mountSecurity } from './security/routes.js';
 import { MediaTasks } from './recordings/media-tasks.js';
 import { RecordingSegments, RECORDING_SEGMENT_BYTES } from './recordings/segments.js';
+import { editNotes, editSchema, readNotes, references } from './recordings/live.js';
 import { CallAssistant } from './recordings/assistant.js';
 import { MiniAppGeneration, type MiniAppRow, type MiniAppSummary } from './miniapps/store.js';
 import { generateMiniApp } from './miniapps/generate.js';
@@ -380,7 +381,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     const mentionable = [...members.filter((member) => member.alias.toLowerCase() !== 'assistant'), { id: bot.id, alias: 'assistant' }];
     const mentions = useMentions ? resolveMentions(content, mentionable, hints) : [];
     const row = db.insertMessage(userId, content, mentions);
-    if (activeCall && userId !== bot.id) db.recordingSegments.linkMessage(activeCall.row.id, row.id, parseCommand(content) ? 'answer' : 'chat');
+    if (activeCall?.participants.has(userId) && userId !== bot.id) db.recordingSegments.linkMessage(activeCall.row.id, row.id, parseCommand(content) ? 'answer' : 'chat');
     db.attachDocuments(row.id, fileIds);
     const notifications = db.createMentionNotifications(row.id, mentionRecipients(userId, mentions.filter((mention) => mention.userId !== bot.id), members));
     return { row, notifications };
@@ -428,6 +429,10 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   function dispatchCommand(msg: SerializedMessage): void {
     const command = parseCommand(msg.content);
     if (command) {
+      if (activeCall?.participants.has(msg.user.id)) {
+        liveChanged(activeCall.row.id);
+        if (activeCall.recording) trackTask(callAssistant.consider(activeCall.row.id));
+      }
       const request = callRequest(command.arg, msg.files.length > 0);
       if (request) {
         trackTask(respondToCallRequest(msg, request));
@@ -440,6 +445,8 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
           uploadsDir,
           userId: msg.user.id,
           postBot: postBotMessage,
+          // Une réponse dans le salon est publique. Ne pas y joindre le contexte d'une réunion sur invitation.
+          liveCallId: activeCall?.row.meeting_id === null && activeCall.participants.has(msg.user.id) ? activeCall.row.id : undefined,
           createMiniApp: async (prompt, documents) => {
             const context = formatContext(db.listMessagesJoined(12, msg.id).reverse());
             const result = await generateMiniApp({ db, config, roomId, userId: msg.user.id }, prompt, context, documents);
@@ -1355,17 +1362,23 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     commandTasks.add(task as Promise<void>);
     void task.finally(() => commandTasks.delete(task as Promise<void>)).catch(() => {});
   };
+  function liveChanged(callId: number) {
+    if (activeCall?.row.id !== callId) return;
+    for (const id of activeCall.participants) notifyUser(id, { type: 'callLiveChanged', callId });
+  }
+
   const callAssistant = new CallAssistant(db, config, (callId, text) => {
     const publication = db.transaction(() => saveUserMessage(db.getBot().id, text));
     db.recordingSegments.linkMessage(callId, publication.row.id, 'question');
     publishUserMessage(publication);
-  });
+  }, liveChanged);
   const recordingSegments = new RecordingSegments(config, db, uploadsDir, async (recording) => {
     const status = recordingSegments.status(recording.id);
-    broadcast({ type: 'callTranscript', callId: recording.call_id, recordingId: recording.id, ...status });
+    liveChanged(recording.call_id);
+    notifyUser(recording.user_id, { type: 'callTranscript', callId: recording.call_id, recordingId: recording.id, ...status });
     const fileId = db.getRecording(recording.id)?.file_id;
     if (fileId) processor.updateSegments(fileId, status.transcribed);
-    trackTask(callAssistant.consider(recording.call_id));
+    if (activeCall?.recording?.id === recording.id) trackTask(callAssistant.consider(recording.call_id));
   });
 
   const fileNoticeChanged = (userId: number) => notifyUser(userId, { type: 'fileNotificationsChanged' });
@@ -1495,6 +1508,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       if (!/^\d+$/.test(String(req.params.index))) throw new DocumentError(400, 'Numéro de segment invalide.');
       const status = await recordingSegments.append(req, recording, Number(req.params.index));
       fileNotices.received(recording.id);
+      if (!status.duplicate) liveChanged(recording.call_id);
       trackTask(recordingSegments.transcribe(recording));
       res.status(status.duplicate ? 200 : 201).json(status);
     } catch (error) {
@@ -1507,13 +1521,49 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     catch (error) { res.status(error instanceof DocumentError ? error.statusCode : 500).json({ error: error instanceof Error ? error.message : 'Prise introuvable.' }); }
   });
 
-  app.post('/api/calls/:id/assistant', (req, res) => {
-    if (!activeCall || activeCall.row.id !== Number(req.params.id) || !activeCall.participants.has(req.user?.id ?? -1)) {
-      res.status(403).json({ error: 'Rejoindre cet appel pour modifier son assistant.' }); return;
+  // La socket transporte uniquement un signal de mise à jour. Même après une
+  // reconnexion, chaque lecture ou correction repasse par les droits du salon.
+  const liveMember: express.RequestHandler = (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (!activeCall || activeCall.row.id !== Number(req.params.id)
+        || !activeCall.participants.has(req.user!.id) || !canUseCall(activeCall.row, req)) {
+      res.status(403).json({ error: 'Rejoindre cet appel pour accéder au direct.' });
+      return;
     }
+    next();
+  };
+
+  app.get('/api/calls/:id/live', liveMember, (req, res) => {
+    const id = Number(req.params.id);
+    const store = db.recordingSegments;
+    const state = store.assistance(id);
+    const draft = readNotes(state?.notes);
+    res.json({
+      passages: store.livePassages(id, references(draft)), draft, stats: store.liveStats(id),
+      stt: sttConfigured(config), llm: !!config.LLM_MODEL, enabled: !!state?.enabled,
+      status: callAssistant.status(id), question: state?.last_question ?? null,
+    });
+  });
+
+  app.patch('/api/calls/:id/live', liveMember, (req, res) => {
+    const id = Number(req.params.id);
+    const change = editSchema.safeParse(req.body);
+    if (!change.success) { res.status(400).json({ error: 'Correction invalide.' }); return; }
+    const state = db.recordingSegments.assistance(id);
+    const draft = editNotes(readNotes(state?.notes), change.data, req.user!.name);
+    if (!draft) { res.status(409).json({ error: 'Le brouillon a changé. Relisez la dernière version avant de corriger.' }); return; }
+    db.recordingSegments.saveEdit(id, JSON.stringify(draft));
+    liveChanged(id);
+    res.json({ draft });
+  });
+
+  app.post('/api/calls/:id/assistant', liveMember, (req, res) => {
     const body = z.object({ enabled: z.boolean() }).safeParse(req.body);
     if (!body.success) { res.status(400).json({ error: 'enabled requis.' }); return; }
-    db.recordingSegments.enable(activeCall.row.id, req.user!.id, body.data.enabled);
+    const id = Number(req.params.id);
+    db.recordingSegments.enable(id, req.user!.id, body.data.enabled);
+    liveChanged(id);
+    if (body.data.enabled && activeCall?.recording) trackTask(callAssistant.consider(id));
     broadcastCall(); res.json({ call: serializeCall() });
   });
 
