@@ -8,6 +8,7 @@ import type { Request } from 'express';
 import type { Config } from '../config.js';
 import type { DB, RecordingRow } from '../db.js';
 import { DocumentError, MiB } from '../documents/limits.js';
+import { serverOutputLimit } from './server-recorder.js';
 import { sttConfigured, transcribeFile } from '../llm/stt.js';
 
 export const RECORDING_SEGMENT_BYTES = 64 * MiB;
@@ -88,12 +89,25 @@ export class RecordingSegments {
       // Une erreur n'est réessayée qu'une fois par demande explicite.
       last = segment.idx;
       try {
-        const mime = segment.mime.split(';')[0].trim().toLowerCase();
-        const result = await transcribeFile(this.config, path.join(this.uploadsDir, segment.path), 'segment-' + segment.idx + '.' + audioExtension(mime), mime, undefined, 'segment');
-        this.db.recordingSegments.transcribed(recording.id, segment.idx, result.text, result.durationSeconds);
-        this.db.insertUsage({ userId: recording.user_id, messageId: null, command: 'stt-segment', provider: this.config.STT_PROVIDER,
-          model: this.config.STT_MODEL, promptTokens: 0, completionTokens: 0, totalTokens: 0,
-          costUsd: (result.durationSeconds ?? 0) / 60 * (this.config.STT_COST_PER_AUDIO_MIN ?? 0), error: null });
+        const store = this.db.recordingSegments;
+        if (store.serverTake(recording.id)) {
+          // Trier par première activité dans la fenêtre. La durée du mix n'est
+          // comptée qu'une fois, même si plusieurs micros parlent simultanément.
+          const lines: string[] = [];
+          for (const track of store.tracks(recording.id, segment.idx)) {
+            let text = track.transcript;
+            if (text === null) {
+              const result = await this.recognize(recording, segment.idx, track.path, 'audio/wav');
+              text = result.text.trim().replace(/\s+/gu, ' ');
+              store.saveTrackText(recording.id, segment.idx, track.user_id, text);
+            }
+            if (text) lines.push(`[Micro · ${track.name}] ${text}`);
+          }
+          store.transcribed(recording.id, segment.idx, lines.join('\n'), (segment.size - 44) / 32000);
+        } else {
+          const result = await this.recognize(recording, segment.idx, segment.path, segment.mime);
+          store.transcribed(recording.id, segment.idx, result.text, result.durationSeconds);
+        }
       } catch (error) {
         const code = error instanceof Error ? /HTTP \d{3}/.exec(error.message)?.[0] : null;
         this.db.recordingSegments.failed(recording.id, segment.idx, code ?? 'Transcription impossible.');
@@ -102,27 +116,40 @@ export class RecordingSegments {
     }
   }
 
+  private async recognize(recording: RecordingRow, index: number, filename: string, type: string) {
+    const mime = type.split(';')[0].trim().toLowerCase();
+    const result = await transcribeFile(this.config, path.join(this.uploadsDir, filename),
+      'segment-' + index + '.' + audioExtension(mime), mime, undefined, 'segment');
+    this.db.insertUsage({ userId: recording.user_id, messageId: null, command: 'stt-segment', provider: this.config.STT_PROVIDER,
+      model: this.config.STT_MODEL, promptTokens: 0, completionTokens: 0, totalTokens: 0,
+      costUsd: (result.durationSeconds ?? 0) / 60 * (this.config.STT_COST_PER_AUDIO_MIN ?? 0), error: null });
+    return result;
+  }
+
   async assemble(recording: RecordingRow, count: number, mode: 'final' | 'copy' = 'final') {
     if (this.locks.has(recording.id)) throw new DocumentError(409, 'Un envoi est encore en cours pour cette prise.');
-    const segments = this.db.recordingSegments.list(recording.id);
+    const segments = this.db.recordingSegments.manifest(recording.id);
     if (!count || segments.length !== count || segments.some((s, i) => s.idx !== i)) throw new DocumentError(409, 'Des segments audio manquent ; relancer l’envoi avant de finaliser.');
     const firstMime = segments[0].mime;
     if (segments.some((s) => s.mime.split(';')[0] !== firstMime.split(';')[0])) throw new DocumentError(422, 'Les segments audio doivent conserver le même format.');
     const size = segments.reduce((n, s) => n + s.size, 0);
-    const ext = audioExtension(firstMime);
+    const server = !!this.db.recordingSegments.serverTake(recording.id);
+    const ext = server ? 'webm' : audioExtension(firstMime);
+    const mime = server ? 'audio/webm; codecs=opus' : firstMime;
     for (const segment of segments) {
       const info = fs.lstatSync(path.join(this.uploadsDir, segment.path), { throwIfNoEntry: false });
       if (!info?.isFile() || info.size !== segment.size) {
         throw new DocumentError(422, 'Segment audio ' + (segment.idx + 1) + ' absent ou incomplet. Les autres segments sont conservés.');
       }
     }
-    if (segments.length === 1) return { path: segments[0].path, size, mime: firstMime, ext, temporary: false };
+    if (!server && segments.length === 1) return { path: segments[0].path, size, mime, ext, temporary: false };
     // Une copie provisoire ne doit jamais bloquer l’arrivée de la fin de l’appel.
     if (mode === 'final') this.locks.add(recording.id);
     const filename = `recording-${randomUUID()}.${ext}`;
     const output = path.join(this.uploadsDir, filename);
     const list = path.join(this.uploadsDir, `concat-${randomUUID()}.txt`);
-    const limit = size + 2 * MiB;
+    const limit = server ? serverOutputLimit(size) : size + 2 * MiB;
+    const codec = server ? ['-threads', '1', '-c:a', 'libopus', '-b:a', '48k', '-vbr', 'off', '-ar', '48000'] : ['-c:a', 'copy'];
     let release: (() => void) | undefined;
     try {
       await this.config.mediaTasks!.run(async () => {
@@ -133,16 +160,16 @@ export class RecordingSegments {
         await new Promise<void>((resolve, reject) => execFile('ffmpeg', ['-nostdin', '-v', 'error', ...(ext === 'wav' ? [] : ['-xerror']), '-threads', '1',
           '-protocol_whitelist', 'file', '-format_whitelist', 'concat,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,ogg,wav,flac,aac',
           '-f', 'concat', '-safe', '1', '-i', list,
-          '-map', '0:a:0', '-vn', '-c:a', 'copy', '-fs', String(limit), '-y', output], { timeout: 900_000, maxBuffer: 64 * 1024 }, (error) => error ? reject(new DocumentError(422, 'Assemblage audio impossible. Les segments sont conservés ; réessayer l’envoi.')) : resolve()));
+          '-map', '0:a:0', '-vn', ...codec, '-fs', String(limit), '-y', output], { timeout: 900_000, maxBuffer: 64 * 1024 }, (error) => error ? reject(new DocumentError(422, 'Assemblage audio impossible. Les segments sont conservés ; réessayer l’envoi.')) : resolve()));
         if (fs.statSync(output).size >= limit) throw new DocumentError(413, 'Assemblage audio trop volumineux. Les segments sont conservés.');
       });
-      return { path: filename, size: fs.statSync(output).size, mime: firstMime, ext, temporary: mode === 'copy' };
+      return { path: filename, size: fs.statSync(output).size, mime, ext, temporary: mode === 'copy' };
     } catch (error) { fs.rmSync(output, { force: true }); throw error; }
     finally { fs.rmSync(list, { force: true }); release?.(); if (mode === 'final') this.locks.delete(recording.id); }
   }
 
   removeSources(id: string, keep: string): void {
-    for (const segment of this.db.recordingSegments.list(id)) if (segment.path !== keep) fs.rmSync(path.join(this.uploadsDir, segment.path), { force: true });
+    for (const segment of this.db.recordingSegments.manifest(id)) if (segment.path !== keep) fs.rmSync(path.join(this.uploadsDir, segment.path), { force: true });
   }
 
   async close(): Promise<void> { await Promise.allSettled([...this.jobs.values()]); this.closed = true; }
