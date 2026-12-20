@@ -11,16 +11,28 @@ Le volet **Direct** associe chaque passage au compte qui fournit le micro. L’�
 
 ## Installation sur la VM
 
+La PR nº 54 est fusionnée dans `master`. Pour consulter ce guide sur la VM sans changer de branche ni redémarrer l’application, utilisez la commande suivante.
+
+```bash
+cd "$HOME/chat" && git fetch origin && git show origin/master:docs/tickets/CHAT-CALL-008.md
+```
+
+### Mettre à jour le service chat
+
 Attendez la fin des appels et des transferts et assurez-vous d’avoir une sauvegarde récente du volume de données et de `.env`. La commande s’arrête si le dépôt contient des changements locaux.
 
 ```bash
 (
   set -eu
   cd "$HOME/chat"
-  test -z "$(git status --porcelain)" || { git status --short; exit 1; }
+  if [ -n "$(git status --porcelain)" ]
+  then
+    git status --short
+    exit 1
+  fi
   git fetch origin
-  git switch feat/enregistreur-serveur
-  git pull --ff-only origin feat/enregistreur-serveur
+  git switch master
+  git pull --ff-only origin master
   git log -1 --oneline
   docker compose up -d --no-deps --build chat
   docker compose ps chat
@@ -29,7 +41,7 @@ Attendez la fin des appels et des transferts et assurez-vous d’avoir une sauve
 )
 ```
 
-Après fusion, utilisez `master` dans les deux commandes de changement de branche et de mise à jour. Rechargez la page de **tous** les participants. Les nouvelles tables SQLite sont créées à l’ouverture du salon. FFmpeg est déjà dans l’image du chat. Le proxy doit continuer à transmettre le WebSocket `/ws`. Aucun port ni service supplémentaire à déployer.
+Le mode serveur est activé par défaut pour les clients à jour. Aucun ajout à `.env` n’est nécessaire si vous utilisez déjà la transcription. Demandez à **tous les participants** de recharger la page. Pour un appel à deux, vérifiez que la pastille affiche **REC serveur · 2/2 micros**. Les nouvelles tables SQLite sont créées à l’ouverture du salon. FFmpeg est déjà dans l’image du chat. Le proxy doit continuer à transmettre le WebSocket `/ws`. Aucun port ni service supplémentaire à déployer.
 
 Pour revenir temporairement à la capture d’origine, définissez `CALL_RECORDING_MODE=browser` dans `.env` hors appel, exécutez `docker compose up -d --no-deps --force-recreate chat` puis rechargez les clients. Dans ce mode, l’onglet qui lance REC doit rester ouvert jusqu’au dépôt. Les anciens clients qui démarrent une prise sans préciser le mode utilisent eux aussi le protocole historique.
 
