@@ -25,6 +25,7 @@ interface Props {
   onlineIds: number[];
   connection: ConnectionStatus;
   hasCall: boolean;
+  recording?: boolean;
   pendingInvitations: number;
   agendaOpen: boolean;
   unreadNotifications: number;
@@ -84,12 +85,12 @@ export function NotificationBell({ unreadNotifications, notificationsOpen, onNot
 }
 
 export default function ChatHeader({
-  roomName, user, users, onlineIds, connection, hasCall, onCall, onDocuments, onMiniApps, onAdmin, onStats, onSecurity, onLogout,
+  roomName, user, users, onlineIds, connection, hasCall, recording, onCall, onDocuments, onMiniApps, onAdmin, onStats, onSecurity, onLogout,
   pendingInvitations, agendaOpen, onAgenda, unreadNotifications, notificationsOpen, onNotifications,
   ringtoneActive, onRingtoneToggle, onRingtoneTest,
 }: Props) {
   const [accountAnchor, setAccountAnchor] = useState<HTMLElement | null>(null);
-  const callLabel = hasCall ? 'Appel en cours' : "Appel d'équipe";
+  const callLabel = recording ? 'Appel en cours, enregistrement actif' : hasCall ? 'Appel en cours' : "Appel d'équipe";
   const closeAccount = () => setAccountAnchor(null);
 
   return (
@@ -136,7 +137,7 @@ export default function ChatHeader({
         <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.15, sm: 0.6 }, flexShrink: 0 }}>
           <Tooltip title={callLabel}>
             <Button aria-label={callLabel} onClick={onCall} sx={actionStyle}>
-              <Badge variant="dot" color="error" invisible={!hasCall}>
+              <Badge variant={recording ? "standard" : "dot"} badgeContent={recording ? "REC" : undefined} color="error" invisible={!hasCall}>
                 <PhoneIcon fontSize="small" />
               </Badge>
               <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>{hasCall ? 'Appel en cours' : 'Appel'}</Box>

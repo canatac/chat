@@ -117,6 +117,19 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
   const removalVersion = useRef(0);
 
   const rec = call?.recording ?? null;
+  const serverTake = rec?.mode === 'server' ? rec.id : null;
+  const [micIssue, setMicIssue] = useState<string | null>(null);
+  const [micRetry, setMicRetry] = useState(0);
+  const missing = serverTake ? call?.participants.filter(p => !rec?.microphones?.includes(p.id)) ?? [] : [];
+  useEffect(() => {
+    setMicIssue(null);
+    const session = sessionRef.current;
+    if (joined && serverTake && session && session.callId === call?.id) {
+      setNote(null);
+      setRecStatus('idle');
+      return session.relay(serverTake, setMicIssue);
+    }
+  }, [joined, call?.id, serverTake, micRetry]);
   const meetingId = requestedMeeting?.id ?? call?.meetingId;
   const meeting = meetingDetails?.id === meetingId ? meetingDetails : requestedMeeting;
   const report = meeting?.artifacts.find(({ kind }) => kind === 'report');
@@ -301,7 +314,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
     const recNow = call.recording;
     if (!recNow) {
       finalizeRecording(session);
-    } else if (recNow.startedBy.id === user.id && startedTakeRef.current !== recNow.id) {
+    } else if (recNow.mode !== 'server' && recNow.startedBy.id === user.id && startedTakeRef.current !== recNow.id) {
       try {
         startedTakeRef.current = recNow.id;
         const upload = new RecordingUpload(session.callId, recNow.id, setRecordingProgress, (message) => {
@@ -396,7 +409,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
         .catch((e) => setError(e instanceof Error ? e.message : 'Erreur'));
     } else {
       if (uploadRef.current && ['uploading', 'error'].includes(recStatus)) { setError('Terminer ou réessayer l’envoi de la prise précédente avant un nouvel enregistrement.'); return; }
-      if (typeof MediaRecorder === 'undefined') {
+      if (typeof AudioWorkletNode === 'undefined' && typeof MediaRecorder === 'undefined') {
         setError('L’enregistrement audio n’est pas disponible dans ce navigateur. Utilise une version récente de Safari, Chrome, Edge ou Firefox.');
         return;
       }
@@ -465,6 +478,10 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
 
   const recChip = () => {
     if (rec) {
+      if (serverTake) return <Tooltip title={'Enregistrement sur le serveur lancé par ' + rec.startedBy.name}>
+        <Chip size="small" role="status" color="error"
+          label={`REC serveur · ${rec.microphones?.length ?? 0}/${call?.participants.length} micros${muted ? ' · Muet' : ''}`} />
+      </Tooltip>;
       const current = rec.id === uploadRef.current?.recordingId;
       const { saved, transcribed, failed } = recordingProgress;
       const status = current && saved ? ' · ' + saved + (saved === 1 ? ' segment' : ' segments')
@@ -513,6 +530,20 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
         gridTemplateRows: showLive && !sidePanel ? 'auto minmax(0, 1fr)' : 'minmax(0, 1fr)' }}>
       <Box sx={{ p: { xs: 1, sm: 2 }, overflowY: 'auto', minWidth: 0, minHeight: 0,
         maxHeight: showLive && !sidePanel ? '36dvh' : undefined, display: 'flex', flexDirection: 'column' }}>
+        {visibleCall && serverTake && !joined && <Alert severity="info" sx={{ mb: 1 }}>
+          Enregistrement en cours. En rejoignant l’appel, votre micro sera enregistré séparément sous votre nom.
+        </Alert>}
+        {joined && serverTake && (micIssue || missing.length > 0) && <Alert severity="warning" sx={{ mb: 1 }}
+          action={micIssue ? <Button color="inherit" size="small" onClick={() => {
+            sessionRef.current?.resumeMicrophone();
+            setMicRetry(n => n + 1);
+          }}>Activer ma piste</Button> : undefined}>
+          {micIssue || `Piste en attente de ${missing.map(p => p.name).join(', ')}. ${(rec?.microphones?.length ?? 0) >= (rec?.microphoneLimit ?? Infinity)
+            ? 'Limite de micros atteinte.' : 'Si cela persiste, vérifiez le micro et la connexion de ces participants.'}`}
+        </Alert>}
+        {joined && rec && !serverTake && <Alert severity="info" sx={{ mb: 1 }}>
+          Enregistrement dans le navigateur de {rec.startedBy.name}. Son onglet doit rester ouvert jusqu’au dépôt.
+        </Alert>}
         {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
         {recStatus === 'uploading' && <Alert severity="info" role="status" sx={{ mb: 1 }}>
           Sauvegarde de l’enregistrement en cours. Gardez cet onglet ouvert jusqu’à la confirmation.

@@ -125,12 +125,16 @@ export class RecordingProcessor {
     const { db, config, segments, uploadsDir, saved } = this.options;
     if (!sttConfigured(config)) throw new HttpError(503, 'Le service de transcription n’est pas configuré.');
     const take = db.getRecordingByFile(file.id);
+    const server = take && db.recordingSegments.serverTake(take.id);
+    if (server && take && mode === 'fresh') db.recordingSegments.resetTranscripts(take.id);
     const parts = take && db.recordingSegments.list(take.id);
     let text: string;
     // Seule la clôture automatique assemble un jeu de textes déjà complet.
     // Un ancien TXT supprimé avant la migration ne doit jamais réapparaître depuis ce cache.
     const resume = parts?.some((part) => part.transcript === null && part.error !== null);
-    if (mode !== 'fresh' && (mode === 'automatic' || resume) && take && parts?.length && parts.every((s) => s.transcript !== null || fs.existsSync(path.join(uploadsDir, s.path)))) {
+    const legacy = mode !== 'fresh' && (mode === 'automatic' || resume)
+      && parts?.every(s => s.transcript !== null || fs.existsSync(path.join(uploadsDir, s.path)));
+    if (take && parts?.length && (server || legacy)) {
       info.source = 'segments';
       info.phase = 'processing';
       info.total = parts.length;
@@ -176,6 +180,7 @@ export class RecordingProcessor {
       }
     }
     if (!text) throw new HttpError(422, 'Aucune parole détectée. Vérifiez le son de l’enregistrement.');
+    if (server?.warning) text = '[Enregistrement partiel] ' + server.warning + '\n\n' + text;
     if (!db.getFileById(file.id)) throw new HttpError(404, 'L’enregistrement a été supprimé.');
     if (take) {
       const end = db.getCallById(take.call_id)?.ended_at;
@@ -192,7 +197,7 @@ export class RecordingProcessor {
     config.fileResources!.writeText(target, text);
     let transcript: FileRow;
     try {
-      const suffix = info.source === 'audio' && mode !== 'automatic'
+      const suffix = mode === 'fresh' || (info.source === 'audio' && mode !== 'automatic')
         ? ' (relecture ' + new Date().toISOString().replaceAll(':', '-') + ')' : '';
       transcript = db.insertFile(db.getBot().id, null, 'Transcription — ' + file.name + suffix + '.txt', 'text/plain',
         Buffer.byteLength(text), filename, file.call_id, file.folder_id, 'transcript', file.id);

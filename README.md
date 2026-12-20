@@ -1,3 +1,5 @@
+**Enregistrement serveur** — [Pistes par participant, départ de l’initiateur, capacité et installation](docs/tickets/CHAT-CALL-008.md).
+
 **Réunion en direct** — [Transcription, compte rendu évolutif, corrections et installation](docs/tickets/CHAT-CALL-007.md).
 
 **Suivi des fichiers dans la cloche** — [Voir la progression, retrouver le résultat et relancer une transcription WebM](docs/tickets/CHAT-CALL-005.md).
@@ -63,7 +65,7 @@ choix pour faire des comptes-rendus de réunion ou proposer des solutions aux pr
 1. Bouton **📞 téléphone** en haut → « Démarrer l'appel » (titre optionnel). Les autres voient une
    pastille rouge sur le 📞 et peuvent « Rejoindre l'appel ».
 2. Dans l'appel : micro on/off, **📷 caméra** (optionnelle), **🖥️ partage d'écran**, **REC**
-   (enregistrement partagé de tout l'appel, pastille `REC — <nom>` synchronisée pour tous), « Quitter l'appel » ou « Terminer l'appel » (pour tout le monde).
+   (enregistrement audio partagé, pastille `REC serveur · 2/2 micros` pour deux pistes reçues), « Quitter l'appel » ou « Terminer l'appel » (pour tout le monde).
 
 3. **Direct** ouvre la transcription et le compte rendu pendant REC. Cliquez sur un horaire pour relire la source, ou sur le crayon pour corriger une décision ou prendre une action. Le volet reste disponible pendant un partage.
 
@@ -228,16 +230,15 @@ docker compose logs wireguard
 
 ### Appels, enregistrement et transcription (STT)
 
-- Appel WebRTC **mesh** (pair-à-pair) : le serveur ne relaie que la signalisation (`{type:"signal"}` sur le
-  WebSocket) et l'état de l'appel (`{type:"call"}`, incluant l'état `recording`). Conçu pour ~5-6 participants ;
-  au-delà, prévoir un SFU (LiveKit, mediasoup, Jitsi). Le partage d'écran utilise `getDisplayMedia`.
+- L’appel WebRTC fonctionne en **pair-à-pair**. Le WebSocket transporte la signalisation, l’état de l’appel et, pendant REC serveur, une copie de chaque micro local. Le partage d’écran et la vidéo restent hors de l’enregistrement.
+  Cette architecture convient à environ 5 ou 6 participants.
+  Au-delà, prévoir un SFU (LiveKit, mediasoup, Jitsi). Le partage d'écran utilise `getDisplayMedia`.
 - **ICE** : `GET /api/rtc-config` renvoie les serveurs ICE (STUN public + TURN coturn si `TURN_URLS` est défini).
   Le TURN est **indispensable** pour les appels entre réseaux différents (mobile 4G/5G ↔ box) : sans lui,
   pas de média (son/image) même si la session démarre. `coturn` est déployé par `docker-compose`
   (ports UDP 3478 + 49160-49200 à ouvrir dans le security group Scaleway).
-- L'enregistrement se fait **côté navigateur** (mix micro local + flux distants via MediaRecorder, webm ou
-  m4a selon le navigateur) et envoyé progressivement au serveur par segments autonomes de 8 secondes avec STT ou de 60 secondes sans STT, par défaut.
-  Un seul enregistrement à la fois, piloté par tous les participants. **Garder l'onglet ouvert pendant l'enregistrement.**
+- **REC serveur** continue si la personne qui l’a lancé quitte l’appel. Un participant présent peut l’arrêter. Le serveur finalise le WebM au dernier départ et garde les pistes privées pour la transcription jusqu’à la suppression du WebM. Chaque navigateur fournit uniquement son propre micro. Vérifiez le compteur de pistes au démarrage.
+- Les clients historiques et le réglage `CALL_RECORDING_MODE=browser` utilisent le mélange MediaRecorder dans l’onglet d’origine. Gardez cet onglet ouvert jusqu’à la fin du transfert si l’interface indique ce mode.
 - Transcription via un provider **OpenAI-compatible** (`/audio/transcriptions`) — **m4a/mp3/webm acceptés
   directement, pas besoin de convertir en webm pour transcrire** :
 
@@ -433,7 +434,8 @@ Le serveur vérifie l’accès au salon à chaque requête.
 - `POST /api/files/:id/transcribe` → transcrit un fichier audio (STT)
 - `POST /api/files/:id/derive` `{kind: "resume"|"cr"}` → résumé / CR (LLM) déposé dans l'espace documentaire
 - `GET /api/calls/active`, `POST /api/calls/start|join|leave|end` → cycle de vie de l'appel
-- `POST /api/calls/:id/recording/start|stop` → état d'enregistrement partagé (diffusé en WS)
+- `POST /api/calls/:id/recording/start` avec `{"mode":"server"}` → lire `call.recording.mode` et `recordingId`. Sans mode, le protocole navigateur historique reste disponible.
+- `POST /api/calls/:id/recording/stop` avec `{"recordingId":"…"}` → arrêter la prise désignée. L’assemblage serveur continue en arrière-plan.
 - `POST /api/calls/:id/recording` (multipart `file`) → enregistre l'appel + transcription STT automatique
 - `GET /api/admin/stats` → statistiques LLM + appels (admin uniquement)
 

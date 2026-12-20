@@ -1,5 +1,7 @@
 # CHAT-CALL-007 — Réunion en direct
 
+> Les indications ci-dessous sur l’onglet d’origine et l’audio mixé concernent le mode navigateur historique. Pour les clients à jour, voir [Enregistrement serveur et pistes individuelles](CHAT-CALL-008.md).
+
 ## Suivre la réunion
 
 Rejoignez l’appel et lancez **REC**. Sur ordinateur, en mode audio, le volet s’ouvre automatiquement. Le bouton **Direct** permet de le fermer et de le rouvrir sans arrêter l’enregistrement. Lors d’un partage ou d’un appel vidéo, le volet prend la place du chat à droite. Sur un petit écran, sélectionnez **Transcription** ou **Compte rendu**.

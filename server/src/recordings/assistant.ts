@@ -11,7 +11,7 @@ Actualise le brouillon cumulatif en français. Garde les points toujours valides
 Réponds uniquement par cet objet JSON :
 {"contexteCompris":true,"synthese":"résumé court","decisions":[{"texte":"...","source":"s1","confirme":true}],"actions":[{"action":"...","responsable":null,"echeance":null,"source":"s2","confirme":false}],"question":null,"commentaire":null}
 12 décisions et 12 actions maximum, 400 caractères par élément. Utilise exactement l'identifiant du passage ou du message qui justifie chaque élément. Conserve les sources des éléments inchangés. Ne crée aucun identifiant.
-L'audio est mixé, impossible d'identifier la personne qui parle. Ne déduis aucun nom de la voix, d'une mention ou d'une demande. Une action reste sans responsable et non confirmée sauf engagement personnel écrit explicite à @assistant, avec le nom exact de son auteur et le message comme source. N'invente ni accord, ni date. Distingue hypothèses et décisions.
+[Micro · X] indique le compte du micro, sans garantir qui parle. Sans étiquette, le locuteur est inconnu. Ne déduis aucun nom de la voix, d'une mention ou d'une demande. Une action reste sans responsable et non confirmée sauf engagement personnel écrit explicite à @assistant, avec le nom exact de son auteur et le message comme source. N'invente ni accord, ni date. Distingue hypothèses et décisions.
 Une seule question courte si elle débloque une décision ou une action, jamais de répétition. Un commentaire seulement s'il est utile. Si le contexte est insuffisant, contexteCompris=false et question/commentaire=null. Aucun outil externe.`;
 
 type Status = 'waiting' | 'updating' | 'blocked' | 'error';

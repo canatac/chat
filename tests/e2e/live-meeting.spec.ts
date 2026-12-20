@@ -68,7 +68,7 @@ test('direct à deux, source, correction protégée, révision automatique et ar
   });
   await new Promise<void>(ok => mock.listen(0, '127.0.0.1', ok));
   const providerUrl = 'http://127.0.0.1:' + (mock.address() as AddressInfo).port;
-  const ctx = createServer(loadConfig({ JWT_SECRET: 'browser-live-tests', FILE_STORAGE_MIN_FREE_MB: '0',
+  const ctx = createServer(loadConfig({ CALL_RECORDING_MODE: 'browser', JWT_SECRET: 'browser-live-tests', FILE_STORAGE_MIN_FREE_MB: '0',
     CALL_SEGMENT_SECONDS: '5', CALL_NOTES_SECONDS: '30', STT_BASE_URL: providerUrl, LLM_MODEL: 'mock',
     LLM_BASE_URL: providerUrl }), dir, () => ({
     health: async () => ({ status: 'ok', agent: 'linguard', version: 'test', api: 'v1' }),

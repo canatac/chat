@@ -14,6 +14,14 @@ export interface RecordingSegment {
   created_at: number;
 }
 
+export interface MicrophoneTrack {
+  user_id: number;
+  name: string;
+  path: string;
+  offset_ms: number;
+  transcript: string | null;
+}
+
 // Un nom de secours fournit un candidat, jamais une preuve de rattachement.
 export interface ImportedCopy {
   id: number;
@@ -60,6 +68,21 @@ export class RecordingStore {
         created_at INTEGER NOT NULL,
         PRIMARY KEY (recording_id, idx)
       );
+      CREATE TABLE IF NOT EXISTS server_recordings (
+        recording_id TEXT PRIMARY KEY REFERENCES recordings(id),
+        warning TEXT
+      );
+      CREATE TABLE IF NOT EXISTS recording_tracks (
+        recording_id TEXT NOT NULL,
+        idx INTEGER NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        offset_ms INTEGER NOT NULL,
+        transcript TEXT,
+        PRIMARY KEY (recording_id, idx, user_id),
+        FOREIGN KEY (recording_id, idx) REFERENCES recording_segments(recording_id, idx) ON DELETE CASCADE
+      );
       CREATE TABLE IF NOT EXISTS call_assistance (
         call_id INTEGER PRIMARY KEY REFERENCES calls(id),
         enabled INTEGER NOT NULL DEFAULT 0,
@@ -76,6 +99,49 @@ export class RecordingStore {
         PRIMARY KEY (call_id, message_id)
       );
     `);
+  }
+
+  startServer(id: string) {
+    this.db.prepare('INSERT INTO server_recordings(recording_id) VALUES (?)').run(id);
+  }
+
+  serverTake(id: string) {
+    return this.db.prepare('SELECT warning FROM server_recordings WHERE recording_id=?').get(id) as { warning: string | null } | undefined;
+  }
+
+  warn(id: string, warning: string) {
+    this.db.prepare('UPDATE server_recordings SET warning=? WHERE recording_id=?').run(warning, id);
+  }
+
+  // La suppression du WebM supprime aussi les segments, donc exclut la reprise.
+  interrupted() {
+    return this.db.prepare(`SELECT r.id FROM recordings r JOIN server_recordings t ON t.recording_id=r.id
+      WHERE r.file_id IS NULL AND EXISTS (SELECT 1 FROM recording_segments s WHERE s.recording_id=r.id)`)
+      .all() as { id: string }[];
+  }
+
+  addTrack(id: string, idx: number, track: Omit<MicrophoneTrack, 'transcript'>) {
+    this.db.prepare(`INSERT INTO recording_tracks(recording_id, idx, user_id, name, path, offset_ms)
+      VALUES (?, ?, ?, ?, ?, ?)`).run(id, idx, track.user_id, track.name, track.path, track.offset_ms);
+  }
+
+  tracks(id: string, idx: number) {
+    return this.db.prepare(`SELECT user_id, name, path, offset_ms, transcript FROM recording_tracks
+      WHERE recording_id=? AND idx=? ORDER BY offset_ms, user_id`).all(id, idx) as unknown as MicrophoneTrack[];
+  }
+
+  trackPaths(id: string) {
+    return (this.db.prepare('SELECT path FROM recording_tracks WHERE recording_id=?').all(id) as { path: string }[]).map(t => t.path);
+  }
+
+  saveTrackText(id: string, idx: number, userId: number, text: string) {
+    this.db.prepare('UPDATE recording_tracks SET transcript=? WHERE recording_id=? AND idx=? AND user_id=?')
+      .run(text, id, idx, userId);
+  }
+
+  resetTranscripts(id: string) {
+    this.db.prepare('UPDATE recording_tracks SET transcript=NULL WHERE recording_id=?').run(id);
+    this.db.prepare('UPDATE recording_segments SET transcript=NULL, error=NULL WHERE recording_id=?').run(id);
   }
 
   list(id: string): RecordingSegment[] {
@@ -97,9 +163,9 @@ export class RecordingStore {
   }
 
   nextPending(id: string, last: number, retry: boolean) {
-    return this.db.prepare(`SELECT idx, path, mime FROM recording_segments
+    return this.db.prepare(`SELECT idx, path, mime, size FROM recording_segments
       WHERE recording_id=? AND idx>? AND transcript IS NULL AND (? OR error IS NULL)
-      ORDER BY idx LIMIT 1`).get(id, last, Number(retry)) as Pick<RecordingSegment, 'idx' | 'path' | 'mime'> | undefined;
+      ORDER BY idx LIMIT 1`).get(id, last, Number(retry)) as Pick<RecordingSegment, 'idx' | 'path' | 'mime' | 'size'> | undefined;
   }
 
   // La vérification d’une copie ne charge jamais le texte des segments.
@@ -133,7 +199,7 @@ export class RecordingStore {
 
   forgetText(fileId: number): void {
     this.forgetDraft(fileId);
-    this.db.prepare('UPDATE recording_segments SET transcript = NULL, error = NULL WHERE recording_id IN (SELECT id FROM recordings WHERE file_id = ?)').run(fileId);
+    for (const take of this.db.prepare('SELECT id FROM recordings WHERE file_id=?').all(fileId)) this.resetTranscripts(String(take.id));
   }
 
   removeFile(fileId: number): void {
@@ -185,6 +251,7 @@ export class RecordingStore {
       WHERE r.call_id=? ORDER BY s.rowid DESC LIMIT ?
     )
     SELECT 's'||s.rowid AS id, COALESCE(prev.created_at, r.created_at) AS at,
+      EXISTS (SELECT 1 FROM server_recordings t WHERE t.recording_id=r.id) AS microphones,
       NULL AS author, substr(s.transcript,1,2400) AS text, s.error IS NOT NULL AS failed
     FROM recording_segments s JOIN recordings r ON r.id=s.recording_id
     LEFT JOIN recording_segments prev ON prev.recording_id=s.recording_id AND prev.idx=s.idx-1
