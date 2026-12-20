@@ -78,7 +78,7 @@ export function reviseNotes(before: Notes, value: z.infer<typeof responseSchema>
   const valid = (row: { source: string }) => byId.has(row.source);
   const actions = value.actions.filter(valid).map(row => {
     const quote = byId.get(row.source)!;
-    // Le flux audio est mixé. Une mention, un nom inventé ou une sollicitation
+    // Même une piste individuelle peut provenir d’un micro partagé. Une mention, un nom inventé ou une sollicitation
     // ne constituent pas une acceptation, même si le modèle affirme le contraire.
     const accepted = quote.author && row.confirme && quote.author === row.responsable
       && value.actions.filter(item => item.source === row.source).length === 1
