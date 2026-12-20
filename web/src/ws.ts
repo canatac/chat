@@ -84,6 +84,11 @@ export class ChatSocket {
     };
   }
 
+  sendRecordingFrame(frame: ArrayBuffer): void {
+    // Ne jamais accumuler du son dans l'onglet lors d'une coupure réseau.
+    if (this.ws?.readyState === WebSocket.OPEN && this.ws.bufferedAmount < 64 * 1024) this.ws.send(frame);
+  }
+
   sendMessage(content: string): void {
     this.sendRaw({ type: 'message', content });
   }

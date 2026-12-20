@@ -1,3 +1,4 @@
+import { relayMicrophone } from './microphone';
 import { api } from './api';
 import type { ChatSocket } from './ws';
 
@@ -100,6 +101,22 @@ export class CallSession {
 
   getLocalStream(): MediaStream | null {
     return this.localStream;
+  }
+
+  private microphoneSequence = { id: '', next: 0 };
+
+  relay(id: string, issue: (message: string | null) => void) {
+    const track = this.localStream?.getAudioTracks()[0];
+    if (!track || !this.unlockCtx) {
+      issue('Micro indisponible. Vérifiez les permissions du navigateur.');
+      return;
+    }
+    if (this.microphoneSequence.id !== id) this.microphoneSequence = { id, next: 0 };
+    return relayMicrophone(this.unlockCtx, track, this.ws, this.microphoneSequence, issue);
+  }
+
+  resumeMicrophone() {
+    this.unlockAudio();
   }
 
   hasPeer(peerId: number): boolean {

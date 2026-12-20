@@ -40,7 +40,9 @@
 .meeting-live h4 { text-transform: uppercase; margin: 12px 0 2px; font-size: 12px; letter-spacing: .04em; }
 .meeting-live .live-scroll { overflow: auto; overscroll-behavior: contain; padding: 0 14px 14px; min-height: 0; }
 .meeting-live .live-passage { margin: 2px -6px 6px; padding: 6px 8px; border-left: 3px solid transparent; border-radius: 8px; }
-.meeting-live .live-passage p { margin: 1px 0; }
+.meeting-live .live-passage p { white-space: pre-line; margin: 1px 0; }
+.meeting-live .live-mic { color: #075f57; background: #e6f5f1; padding: 1px 5px; border-radius: 4px; margin-right: 3px; }
+.meeting-live .live-passage p + p { margin-top: 5px; }
 .meeting-live .live-passage.selected { background: #e6f5f1; border-color: #087166; outline: none; }
 .meeting-live .live-line > .live-source, .meeting-live .live-item > .live-source {
   display: flex; align-items: center; gap: 4px; background: white; color: #68479e;

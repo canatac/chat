@@ -195,8 +195,13 @@ export default function MeetingLive({ callId, socket, recording, name, onClose, 
             {data.stats.segments > passages.filter(p => !p.author).length && <small>Passages récents et extraits cités. Le texte complet est conservé pour la fin de la prise.</small>}
             {passages.map(p => <article key={p.id} data-passage={p.id} tabIndex={-1}
               className={'live-passage' + (p.id === selected ? ' selected' : '')}>
-              <small><time>{time(p.at)}</time> · {p.author ? p.author + ' · Chat' : 'Audio mixé'}</small>
-              <p>{p.failed ? 'Transcription à reprendre' : p.text === null ? data.stt ? 'Transcription en cours…' : 'Audio reçu' : p.text || 'Aucune parole reconnue'}</p>
+              <small><time>{time(p.at)}</time> · {p.author ? p.author + ' · Chat' : p.microphones ? 'Pistes micro' : 'Audio mixé'}</small>
+              {p.microphones && p.text && !p.failed ? p.text.split('\n').map((line, i) => {
+                const speaker = /^\[Micro · ([^\]]+)\] (.*)$/u.exec(line);
+                return speaker
+                  ? <p key={i}><strong className="live-mic" title="Compte du micro utilisé">{speaker[1]}</strong> {speaker[2]}</p>
+                  : <p key={i}>{line}</p>;
+              }) : <p>{p.failed ? 'Transcription à reprendre' : p.text === null ? data.stt ? 'Transcription en cours…' : 'Audio reçu' : p.text || 'Aucune parole reconnue'}</p>}
             </article>)}
           </div>
         </section>

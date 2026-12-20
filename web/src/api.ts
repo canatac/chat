@@ -330,7 +330,7 @@ export const api = {
     end: (callId?: number) =>
       req<{ ok: boolean }>('/api/calls/end', { method: 'POST', body: JSON.stringify({ callId }) }),
     recordingStart: (callId: number) =>
-      req<{ call: CallInfo; recordingId: string }>(`/api/calls/${callId}/recording/start`, { method: 'POST' }),
+      req<{ call: CallInfo; recordingId: string }>(`/api/calls/${callId}/recording/start`, { method: 'POST', body: JSON.stringify({ mode: 'server' }) }),
     recordingStop: (callId: number, recordingId?: string) =>
       req<{ call: CallInfo | null }>(`/api/calls/${callId}/recording/stop`, {
         method: 'POST',

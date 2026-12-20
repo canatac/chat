@@ -308,6 +308,9 @@ export interface CallParticipant {
 }
 
 export interface CallRecording {
+  mode?: 'server' | 'browser';
+  microphones?: number[];
+  microphoneLimit?: number;
   segmentSeconds?: number;
   id: string;
   startedBy: CallParticipant;
@@ -407,6 +410,7 @@ export interface AdminStats {
 }
 
 export interface LivePassage {
+  microphones?: number;
   id: string;
   at: number;
   author: string | null;

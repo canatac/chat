@@ -509,6 +509,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
         onlineIds={onlineIds}
         connection={connection}
         hasCall={Boolean(call)}
+        recording={Boolean(call?.recording)}
         pendingInvitations={pendingInvitations}
         agendaOpen={agendaOpen}
         unreadNotifications={feed.page.unread + files.count}
