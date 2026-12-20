@@ -24,6 +24,7 @@ test.beforeEach(async () => {
     ...process.env,
     PORT: String(PORT),
     DATA_DIR: dataDir,
+    CALL_RECORDING_MODE: 'browser',
     JWT_SECRET: 'e2e-secret-123456',
     LLM_MODEL: '',
   });

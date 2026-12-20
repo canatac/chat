@@ -17,7 +17,7 @@ for (const transient of [true, false]) {
     const password = 'test-secret-123';
     for (const name of ['Anne', 'Paul']) db.createUser(name, hashPassword(password));
     db.close();
-    const ctx = createServer(loadConfig({ JWT_SECRET: 'test-secret-recording', FILE_STORAGE_MIN_FREE_MB: '0' }), dir);
+    const ctx = createServer(loadConfig({ CALL_RECORDING_MODE: 'browser', JWT_SECRET: 'test-secret-recording', FILE_STORAGE_MIN_FREE_MB: '0' }), dir);
     const guest = await browser.newPage({ viewport: { width: 320, height: 760 } });
     try {
       await new Promise<void>((done) => ctx.server.listen(0, '127.0.0.1', done));
