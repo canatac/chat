@@ -10,7 +10,7 @@ import { canEnterMeeting, mountAgenda } from './agenda.js';
 import type { MeetingRow } from './agenda-store.js';
 import { hashPassword } from './auth.js';
 import type { Config } from './config.js';
-import { DB, type CallRow, type FileEventListRow, type FileListRow, type FileRow, type FolderRow, type MentionNotificationRow, type MessageRow, type UserRow } from './db.js';
+import { DB, type CallRow, type RecordingRow, type FileEventListRow, type FileListRow, type FileRow, type FolderRow, type MentionNotificationRow, type MessageRow, type UserRow } from './db.js';
 import { MoveConflicts, moveDecision, planDocumentMove } from './document-moves.js';
 import { HttpError } from './llm/derive.js';
 import { callRequest, callSource, canTranscribe, type CallRequest } from './recordings/requests.js';
@@ -32,6 +32,7 @@ import { LEGACY_ROOM_ID, RoomDirectory, type Account } from './rooms.js';
 import { AIGuard, type AnalyzerFactory } from './security/ai-guard.js';
 import { mountSecurity } from './security/routes.js';
 import { MediaTasks } from './recordings/media-tasks.js';
+import { ServerRecorder } from './recordings/server-recorder.js';
 import { RecordingSegments, RECORDING_SEGMENT_BYTES } from './recordings/segments.js';
 import { editNotes, editSchema, readNotes, references } from './recordings/live.js';
 import { CallAssistant } from './recordings/assistant.js';
@@ -149,6 +150,9 @@ function publicNotification(row: MentionNotificationRow) {
 }
 
 export interface CallRecording {
+  mode: 'server' | 'browser';
+  microphones?: number[];
+  microphoneLimit?: number;
   segmentSeconds: number;
   id: string;
   startedBy: PublicUser;
@@ -257,6 +261,12 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     return [...online.keys()];
   }
 
+  let recorder: ServerRecorder | undefined;
+  const disconnectTimers = new Map<number, NodeJS.Timeout>();
+  function clearDisconnect(userId: number) {
+    clearTimeout(disconnectTimers.get(userId));
+    disconnectTimers.delete(userId);
+  }
   let activeCall: { row: CallRow; participants: Set<number>; recording: { id: string; startedBy: number; startedAt: number } | null } | null = null;
 
   function serializeCall(): CallInfo | null {
@@ -273,7 +283,10 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       recording: activeCall.recording
         ? {
             id: activeCall.recording.id,
-            segmentSeconds: sttConfigured(config) ? config.CALL_SEGMENT_SECONDS : 60,
+            mode: recorder ? 'server' : 'browser',
+            microphones: recorder?.microphones,
+            microphoneLimit: recorder?.limit,
+            segmentSeconds: recorder?.segmentSeconds ?? (sttConfigured(config) ? config.CALL_SEGMENT_SECONDS : 60),
             startedBy: toPublicUser(db.getUserById(activeCall.recording.startedBy) as UserRow),
             startedAt: activeCall.recording.startedAt,
           }
@@ -285,7 +298,8 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   function broadcastCall(): void {
     const previous = liveRecording;
     liveRecording = activeCall?.recording?.id;
-    if (previous && previous !== liveRecording && !finalizingTakes.has(previous)) fileNotices.wait(previous);
+    if (previous && previous !== liveRecording && !finalizingTakes.has(previous)
+      && !db.recordingSegments.serverTake(previous)) fileNotices.wait(previous);
     broadcast({ type: 'call', call: serializeCall() });
   }
 
@@ -327,8 +341,11 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   function dropCallParticipant(userId: number, removed = false): void {
     if (!activeCall?.participants.delete(userId)) return;
     if (removed) notifyUser(userId, { type: 'callParticipantRemoved', callId: activeCall.row.id });
-    if (activeCall.recording?.startedBy === userId) activeCall.recording = null;
+    clearDisconnect(userId);
+    if (recorder) recorder.detach(userId);
+    else if (activeCall.recording?.startedBy === userId) activeCall.recording = null;
     if (activeCall.participants.size === 0) {
+      stopServerRecording();
       db.endCall(activeCall.row.id);
       activeCall = null;
     }
@@ -640,7 +657,9 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     if (!canUseCall(activeCall.row, req)) { res.status(403).json({ error: 'Cet appel est réservé aux participants invités.' }); return; }
     const userId = req.user?.id ?? -1;
     db.agenda.attend(activeCall.row.id, userId);
+    clearDisconnect(userId);
     activeCall.participants.add(userId);
+    recorder?.expectMicrophone(userId);
     broadcastCall();
     res.json({ call: serializeCall() });
   });
@@ -662,6 +681,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     }
     if (!isCurrentCall(req.body)) { res.status(409).json({ error: 'L’appel actif a changé.' }); return; }
     if (!canUseCall(activeCall.row, req)) { res.status(403).json({ error: 'Cet appel est réservé aux participants invités.' }); return; }
+    stopServerRecording();
     db.endCall(activeCall.row.id);
     activeCall = null;
     broadcastCall();
@@ -1025,7 +1045,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       logDocEvent(userId, { fileId: file.id, folderId: file.folder_id, action: 'file_deleted', detail: `fichier « ${file.name} » supprimé (${source})` });
       if (file.meeting_artifact === 'recording') {
         const take = db.getRecordingByFile(file.id);
-        if (take) pendingRemoval.set(file, db.recordingSegments.list(take.id).map((part) => part.path));
+        if (take) pendingRemoval.set(file, [...db.recordingSegments.manifest(take.id).map(part => part.path), ...db.recordingSegments.trackPaths(take.id)]);
       }
       db.deleteFile(file.id);
     }
@@ -1438,10 +1458,11 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     res.json({ ok: true });
   });
 
-  function ownedRecording(req: express.Request) {
+  function ownedRecording(req: express.Request, writing = false) {
     const recording = db.getRecording(String(req.params.recordingId));
     if (!recording || recording.call_id !== Number(req.params.id)) throw new DocumentError(404, 'Prise introuvable dans ce salon.');
     if (recording.user_id !== req.user?.id) throw new DocumentError(403, 'Seul l’auteur de la prise peut en déposer les segments.');
+    if (writing && db.recordingSegments.serverTake(recording.id)) throw new DocumentError(409, 'Prise gérée par le serveur.');
     return recording;
   }
 
@@ -1503,7 +1524,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
 
   app.put('/api/calls/:id/recording/:recordingId/segments/:index', async (req, res) => {
     try {
-      const recording = ownedRecording(req);
+      const recording = ownedRecording(req, true);
       if (recording.file_id || finalizingTakes.has(recording.id)) throw new DocumentError(409, 'Cette prise est déjà finalisée ou en cours de finalisation.');
       if (!/^\d+$/.test(String(req.params.index))) throw new DocumentError(400, 'Numéro de segment invalide.');
       const status = await recordingSegments.append(req, recording, Number(req.params.index));
@@ -1572,28 +1593,66 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     broadcastCall(); res.json({ call: serializeCall() });
   });
 
+  async function publishRecording(recording: RecordingRow, count: number) {
+    fileNotices.assembly(recording, 'running');
+    const assembled = await recordingSegments.assemble(recording, count);
+    const server = db.recordingSegments.serverTake(recording.id);
+    const warning = server?.warning;
+    const callRow = db.getCallById(recording.call_id)!;
+    const file = db.transaction(() => {
+      const title = callRow.title ? ` « ${callRow.title} »` : '';
+      const alert = warning ? ' · ⚠️ Enregistrement partiel. ' + warning : '';
+      const message = db.insertMessage(recording.user_id, `🎙️ Enregistrement de l’appel${title}${alert}`);
+      const row = db.insertFile(recording.user_id, message.id, `appel-${recording.call_id}-${recording.created_at}.${assembled.ext}`, assembled.mime, assembled.size, assembled.path, recording.call_id, null, 'recording');
+      db.setRecordingFile(recording.id, row.id);
+      return row;
+    });
+    broadcast({ type: 'message', message: serializeRoomMessage(db, db.getMessageById(file.message_id!)!) });
+    docsChanged();
+    trackTask(processAudio(file, true));
+    if (server || !sttConfigured(config)) recordingSegments.removeSources(recording.id, assembled.path);
+    return file;
+  }
+
+  async function finalizeServer(take: RecordingRow, warning?: string) {
+    if (finalizingTakes.has(take.id)) return;
+    finalizingTakes.add(take.id);
+    try {
+      if (warning) db.recordingSegments.warn(take.id, warning);
+      const { segments } = recordingSegments.status(take.id);
+      if (!segments) {
+        fileNotices.assembly(take, 'failed');
+        postBotMessage(`Enregistrement de l’appel #${take.call_id} impossible. ${warning || 'Aucun son reçu. Vérifiez le microphone et rechargez la page.'}`);
+        return;
+      }
+      await publishRecording(take, segments);
+    } catch (error) {
+      if (!db.getRecording(take.id)?.file_id) {
+        fileNotices.assembly(take, 'failed');
+        postBotMessage(`Assemblage de l’appel #${take.call_id} interrompu. Les segments restent sur le serveur. ${error instanceof DocumentError ? error.message : ''}`);
+      }
+    } finally { finalizingTakes.delete(take.id); }
+  }
+
+  function stopServerRecording(reason?: string) {
+    if (!recorder) return;
+    const current = recorder;
+    recorder = undefined;
+    if (activeCall) activeCall.recording = null;
+    const warning = current.stop(reason);
+    trackTask(finalizeServer(current.take, warning));
+  }
+
   app.post('/api/calls/:id/recording/:recordingId/complete', async (req, res) => {
     let id: string | undefined;
     try {
-      const recording = ownedRecording(req);
+      const recording = ownedRecording(req, true);
       if (recording.file_id) { res.json({ file: toPublicFile(db.getFileById(recording.file_id)!), duplicate: true, transcriptPending: false }); return; }
       const body = z.object({ segments: z.number().int().min(1).max(100000) }).safeParse(req.body);
       if (!body.success) throw new DocumentError(400, 'Le nombre de segments est requis.');
       if (finalizingTakes.has(recording.id)) throw new DocumentError(409, 'Assemblage en cours. Réessayer dans quelques secondes.');
       id = recording.id; finalizingTakes.add(id);
-      fileNotices.assembly(recording, 'running');
-      const assembled = await recordingSegments.assemble(recording, body.data.segments);
-      const callRow = db.getCallById(recording.call_id)!;
-      const file = db.transaction(() => {
-        const message = db.insertMessage(recording.user_id, `🎙️ Enregistrement de l’appel${callRow.title ? ` « ${callRow.title} »` : ''}`);
-        const row = db.insertFile(recording.user_id, message.id, `appel-${recording.call_id}-${recording.created_at}.${assembled.ext}`, assembled.mime, assembled.size, assembled.path, recording.call_id, null, 'recording');
-        db.setRecordingFile(recording.id, row.id);
-        return row;
-      });
-      broadcast({ type: 'message', message: serializeRoomMessage(db, db.getMessageById(file.message_id!)!) });
-      docsChanged();
-      trackTask(processAudio(file, true));
-      if (!sttConfigured(config)) recordingSegments.removeSources(recording.id, assembled.path);
+      const file = await publishRecording(recording, body.data.segments);
       res.status(201).json({ file: toPublicFile(file), transcriptPending: sttConfigured(config) });
     } catch (error) {
       const take = id && db.getRecording(id);
@@ -1616,8 +1675,31 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       res.status(409).json({ error: 'Enregistrement déjà en cours', call: serializeCall() });
       return;
     }
-    activeCall.recording = { id: randomUUID(), startedBy: req.user?.id ?? -1, startedAt: Date.now() };
-    db.insertRecording({ id: activeCall.recording.id, callId: activeCall.row.id, userId: activeCall.recording.startedBy, fileId: null });
+    // Les clients antérieurs à la négociation du mode déposent encore leurs propres segments.
+    const server = req.body?.mode === 'server' && config.CALL_RECORDING_MODE === 'server';
+    if (server && activeCall.participants.size > config.CALL_RECORDING_MICS) {
+      res.status(409).json({ error: `Enregistrement limité à ${config.CALL_RECORDING_MICS} micros simultanés sur ce serveur.` });
+      return;
+    }
+    const callId = activeCall.row.id;
+    const take = db.transaction(() => {
+      const id = randomUUID();
+      db.insertRecording({ id, callId, userId: req.user!.id, fileId: null });
+      if (server) db.recordingSegments.startServer(id);
+      return db.getRecording(id)!;
+    });
+    activeCall.recording = { id: take.id, startedBy: take.user_id, startedAt: take.created_at };
+    if (server) recorder = new ServerRecorder(take, config, db, uploadsDir, {
+      changed: broadcastCall,
+      saved() {
+        if (recorder?.take.id === take.id) {
+          liveChanged(callId);
+          trackTask(recordingSegments.transcribe(take));
+        }
+      },
+      interrupted(reason) { stopServerRecording(reason); broadcastCall(); },
+    });
+    if (recorder) for (const id of activeCall.participants) recorder.expectMicrophone(id);
     if (!db.recordingSegments.assistance(activeCall.row.id)) db.recordingSegments.enable(activeCall.row.id, activeCall.recording.startedBy, true);
     broadcastCall();
     res.json({ call: serializeCall(), recordingId: activeCall.recording.id, maxBytes: config.RECORDING_MAX_MB * MiB, segmentBytes: RECORDING_SEGMENT_BYTES });
@@ -1633,10 +1715,12 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     }
     if (!canUseCall(activeCall.row, req)) { res.status(403).json({ error: 'Cet appel est réservé aux participants invités.' }); return; }
     const body = z.object({ recordingId: z.string().optional() }).safeParse(req.body ?? {});
-    if (body.success && body.data.recordingId && activeCall.recording && body.data.recordingId !== activeCall.recording.id) {
+    if (!body.success || (recorder && !body.data.recordingId)
+      || (body.data.recordingId && activeCall.recording && body.data.recordingId !== activeCall.recording.id)) {
       res.status(409).json({ error: 'recordingId ne correspond pas à la prise en cours', call: serializeCall() });
       return;
     }
+    stopServerRecording();
     activeCall.recording = null;
     broadcastCall();
     res.json({ call: serializeCall() });
@@ -1666,6 +1750,11 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       if (!recording || recording.call_id !== call.id) {
         discardUploadedFile(req.file);
         res.status(400).json({ error: 'recordingId inconnu' });
+        return;
+      }
+      if (db.recordingSegments.serverTake(recording.id)) {
+        discardUploadedFile(req.file);
+        res.status(409).json({ error: 'Prise gérée par le serveur.' });
         return;
       }
       if (!ownsTake) {
@@ -1840,9 +1929,15 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       active: z.boolean().optional(),
     });
 
-    ws.on('message', (data) => {
+    ws.on('message', (data, binary) => {
       if (!authorized()) {
         ws.close(4003, 'Accès au salon révoqué');
+        return;
+      }
+      if (binary) {
+        if (recorder && activeCall?.participants.has(user.id) && Buffer.isBuffer(data)) {
+          recorder.receive(user.id, ws, data);
+        }
         return;
       }
       let parsed: unknown;
@@ -1887,12 +1982,20 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       clients.delete(ws);
       stopTyping(ws);
       const set = online.get(user.id);
-      if (set) {
-        set.delete(ws);
+      if (set?.delete(ws)) {
+        const lostTrack = recorder?.detach(user.id, ws);
+        if (recorder && activeCall?.participants.has(user.id) && (lostTrack || !set.size)) {
+          const call = activeCall;
+          clearDisconnect(user.id);
+          disconnectTimers.set(user.id, setTimeout(() => {
+            disconnectTimers.delete(user.id);
+            if (activeCall === call && !recorder?.microphones.includes(user.id)) dropCallParticipant(user.id);
+          }, 6000).unref());
+        }
         if (set.size === 0) {
           online.delete(user.id);
           broadcastPresence();
-          if (activeCall?.recording && activeCall.recording.startedBy === user.id) {
+          if (!recorder && activeCall?.recording?.startedBy === user.id) {
             activeCall.recording = null;
             broadcastCall();
           }
@@ -1937,6 +2040,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   function archive(): void {
     guard.cancelAll();
     if (activeCall) {
+      stopServerRecording();
       db.endCall(activeCall.row.id);
       activeCall = null;
     }
@@ -1955,8 +2059,31 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     if (file) broadcast({ type: 'documentAnalysis', file: toPublicFile(file) });
     docsChanged();
   });
+  // Au premier accès au salon, reprendre uniquement les prises serveur scellées sur disque.
+  const interrupted = directory.getRoom(roomId)?.archived_at === null ? db.recordingSegments.interrupted() : [];
+  if (interrupted.length) trackTask((async () => {
+    for (const { id } of interrupted) {
+      const take = db.getRecording(id);
+      if (take && !take.file_id) await finalizeServer(take, 'Reprise après interruption du serveur. La fin peut manquer.');
+    }
+  })());
   return { app, db, broadcast, connect, onlineUserIds, activateContact, removeMember, revokeSessions, archive, guard, integrationNotification,
-    commandsDone: async () => { fileNotices.close(); while (commandTasks.size) await Promise.allSettled([...commandTasks]); await recordingSegments.close(); } };
+    saveBeforeShutdown() {
+      // Ne pas attendre le fournisseur vocal pour conserver la dernière fenêtre.
+      // L'assemblage est repris à la prochaine ouverture du salon.
+      for (const id of disconnectTimers.keys()) clearDisconnect(id);
+      if (recorder) {
+        const current = recorder;
+        recorder = undefined;
+        if (activeCall) activeCall.recording = null;
+        current.stop();
+      }
+    },
+    commandsDone: async () => {
+      fileNotices.close();
+      while (commandTasks.size) await Promise.allSettled([...commandTasks]);
+      await recordingSegments.close();
+    } };
 }
 
 export function createServer(config: Config, dataDir: string, analyzer?: AnalyzerFactory): ServerContext {
@@ -2049,7 +2176,7 @@ export function createServer(config: Config, dataDir: string, analyzer?: Analyze
   }
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 256 * 1024 });
   wss.on('connection', (ws, req) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const token = url.searchParams.get('token');
@@ -2080,6 +2207,7 @@ export function createServer(config: Config, dataDir: string, analyzer?: Analyze
     onlineUserIds: () => runtimes.get(LEGACY_ROOM_ID)?.onlineUserIds() ?? [],
     close: async () => {
       clearInterval(miniAppsCleanup);
+      for (const runtime of runtimes.values()) runtime.saveBeforeShutdown();
       await documents.close();
       await Promise.all([...runtimes.values()].map((runtime) => runtime.guard.close()));
       await Promise.all([...runtimes.values()].map((runtime) => runtime.commandsDone()));

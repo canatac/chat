@@ -34,3 +34,17 @@ const ctx = createServer(config, config.DATA_DIR);
 ctx.server.listen(config.PORT, config.HOST, () => {
   console.log(`Chat démarré sur http://localhost:${config.PORT}`);
 });
+
+// Docker envoie SIGTERM. Les fenêtres PCM sont sauvegardées avant la
+// première attente, même si le service de transcription tarde à répondre.
+let closing = false;
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  void ctx.close().catch(error => {
+    console.error('Échec de l’arrêt', error instanceof Error ? error.name : 'erreur');
+    process.exitCode = 1;
+  });
+}
+process.once('SIGTERM', shutdown);
+process.once('SIGINT', shutdown);
