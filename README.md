@@ -1,3 +1,5 @@
+**Suivi STT** — [Voir les envois par micro, configurer le tarif et retrouver le coût dans le compte rendu](docs/tickets/CHAT-CALL-009.md).
+
 **Enregistrement serveur** — [Pistes par participant, départ de l’initiateur, capacité et installation](docs/tickets/CHAT-CALL-008.md).
 
 **Réunion en direct** — [Transcription, compte rendu évolutif, corrections et installation](docs/tickets/CHAT-CALL-007.md).
@@ -257,11 +259,15 @@ STT_BASE_URL=https://api.scaleway.ai/v1
 STT_API_KEY=<SCW_SECRET_KEY>
 STT_MODEL=whisper-large-v3
 STT_LANGUAGE=fr
-STT_COST_PER_AUDIO_MIN=0.0032   # ~0,003 €/min converti ; active le suivi du coût STT dans le dashboard
+STT_COST_PER_AUDIO_MIN=0.0032   # Exemple en USD/min audio, à remplacer par votre tarif
 ```
 
-`STT_COST_PER_AUDIO_MIN` demande `response_format=verbose_json` à l'API pour récupérer la durée audio et
-valoriser chaque transcription dans `llm_usage` (visible dans le dashboard admin).
+Dès **REC**, ouvrez **Suivi STT** pour voir les envois par micro. Le serveur additionne les durées transcrites,
+y compris celles des micros simultanés. Il reprend le coût estimé de la prise dans le compte rendu.
+`STT_COST_PER_AUDIO_MIN` est le tarif en USD par minute audio utilisé aussi dans le tableau de bord.
+Vide ou absent, il laisse le tarif inconnu. La valeur `0` déclare explicitement un coût nul à la minute.
+[Installation et vérification du calcul](docs/tickets/CHAT-CALL-009.md).
+
 `STT_API_KEY` sinon `LLM_API_KEY` est réutilisée ; `STT_LANGUAGE=fr` pour forcer la langue.
 Tout fichier audio déposé (note vocale, enregistrement d'appel, média téléchargé via `@assistant importe`) est transcrit
 automatiquement si le STT est configuré ; sinon `POST /api/files/:id/transcribe` (bouton 🎙️ dans l'espace documentaire).
