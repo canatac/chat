@@ -33,6 +33,8 @@ Réunion du 21 décembre. Projet **Chatroom**. L’équipe a retenu le cycle **R
 
 **Bilan attendu** — 4 propositions, 2 créations dont 1 dans le cycle, 1 lien, 1 question ouverte. En cas de panne après la création de CHAT-185, le bouton « Reprendre la planification » réutilise CHAT-185.
 
+[Maquette du parcours](../prototypes/CHAT-PLANE-001.html) — dans une copie locale du dépôt, ouvrir le fichier HTML dans un navigateur. Choisir « Charger l’exemple », « Vérifier le lot », confirmer puis « Reprendre la planification ». Les données de démonstration sont fictives et disparaissent au rechargement. Aucune connexion à Plane n’est nécessaire.
+
 ## 2. Parcours proposé
 
 ### Une fois par salon
