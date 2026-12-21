@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<title>De la réunion au cycle Plane — Étude et parcours interactif</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#1c2335;--dim:#61697c;--paper:#f6f7fa;--line:#e1e4eb;--violet:#5b43aa;--lilac:#f0edfc;--green:#006654;--mint:#e0f4ed;--amber:#884416;--cream:#fff2db}
+html{scroll-padding-top:18px}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+button,select,input{font:inherit;color:inherit}
+button,select{cursor:pointer}
+a{color:var(--violet);text-underline-offset:3px}
+button{border:1px solid var(--line);border-radius:8px;padding:9px 14px;background:white;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px;line-height:1.35;font-size:14px}
+button:hover{background:#f7f6fb;border-color:#c3b9e8}
+button:disabled{opacity:.52;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #735bc6;outline-offset:3px}
+svg{display:inline-block;width:18px;height:18px;flex-shrink:0;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(28px,3.8vw,40px);font-weight:730;line-height:1.13;letter-spacing:-.04em}
+h2{font-size:21px;letter-spacing:-.025em;line-height:1.25}
+[hidden]{display:none!important}
+.wrap{width:min(1110px,93%);margin:0 auto}
+.top{background:white;border-bottom:1px solid var(--line)}
+.bar,.inline,.meta,.choice,.foot,.end,.summary,.context,.name,.ref,.around{display:flex;align-items:center;gap:10px}
+.around,.bar,.summary,.context,.foot,.end{justify-content:space-between}
+.bar{min-height:68px}
+.name{font-weight:730;font-size:18px;letter-spacing:-.025em}
+.name svg{width:24px;height:24px}
+.logo{background:#302455;color:white;width:38px;height:38px;border-radius:12px;display:grid;place-items:center}
+.name .slash{color:#b4b5c3;font-weight:400}
+nav{display:flex;gap:4px;padding:4px;background:var(--paper);border-radius:11px}
+nav button,.ghost,.link{background:none;color:var(--dim);border-color:transparent}
+nav button[aria-pressed=true]{background:white;border-color:#e7e6ed;color:var(--violet);box-shadow:0 2px 4px #2429430a}
+.chip,.tag{font-weight:620;font-size:12px;padding:5px 10px;border-radius:7px;display:inline-flex;align-items:center;gap:6px;line-height:1.4}
+.chip{color:var(--violet);background:var(--lilac)}
+.tag{color:#4d556a;background:#edeff5}
+.tag.ok{color:var(--green);background:var(--mint)}
+.tag.wait{color:var(--amber);background:var(--cream)}
+.tag.linked{color:var(--violet);background:var(--lilac)}
+.tag svg,.ref svg,.chip svg{width:15px;height:15px}
+.subtitle{margin-top:10px;font-size:15px;color:var(--dim)}
+main{padding:36px 0 42px}
+.context{margin-bottom:25px;align-items:flex-end;gap:20px}
+.meta{color:var(--violet);font-size:12px;font-weight:730;letter-spacing:.085em;text-transform:uppercase;margin-bottom:10px}
+.muted,.ref,small{color:var(--dim);font-size:13px;font-weight:450}
+.primary{color:white;background:var(--violet);border-color:transparent;padding:12px 19px}
+.primary:not([disabled]):hover{background:#48338f;border-color:transparent}
+.link{color:var(--violet);padding:3px 4px;text-align:left}
+.ghost{padding:6px 9px}
+.cycle{display:flex;align-items:center;text-align:left;gap:12px;padding:13px 15px;border-radius:12px;min-width:276px;justify-content:space-between;box-shadow:0 2px 4px #25284203}
+.cycle span:first-child{display:flex;flex-direction:column;gap:4px}
+.cycle{max-width:370px;overflow-wrap:anywhere}.cycle small{color:var(--dim);font-size:12px;font-weight:500}
+.panel{background:white;border:1px solid var(--line);border-radius:16px;box-shadow:0 4px 12px #30324705;overflow:hidden}
+.summary{padding:18px 22px;gap:12px;flex-wrap:wrap}
+.summary h2{font-size:18px}
+.choice{gap:7px;flex-wrap:wrap}
+.rows{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(162px,.74fr) minmax(175px,.73fr) 40px;gap:18px;padding:19px 22px;align-items:center;border-top:1px solid var(--line)}
+.rows.head{font-size:11px;font-weight:650;letter-spacing:.075em;text-transform:uppercase;color:var(--dim);background:#fafbfc;padding-block:10px}
+.action{display:flex;gap:14px;align-items:flex-start;min-width:0}
+.action>div{min-width:0}
+.tile{border-radius:10px;display:grid;place-items:center;flex-shrink:0;width:38px;height:38px;background:#eef0f6;color:#535d74}
+.tile.todo{background:var(--mint);color:var(--green)}
+.tile.hold,.tile.problem{background:var(--cream);color:var(--amber)}
+.tile.linked{background:var(--lilac);color:var(--violet)}
+.title{font-size:15.5px;line-height:1.35;display:block;font-weight:650;overflow-wrap:anywhere;letter-spacing:-.01em}
+.ref{margin-top:5px;gap:6px;flex-wrap:wrap;font-size:12.5px}
+.ref button{font-size:12.5px;font-weight:560;padding:0;gap:5px}
+.owner,.dest{min-width:0}
+.owner>span,.dest>span{display:none}
+.rosterLine,.rosterLine .inline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rosterLine{justify-content:space-between;margin:0 2px 12px;color:var(--dim);font-size:13px}
+.rosterLine strong{color:var(--ink);font-weight:620}
+.rosterLine button{font-size:13px}
+#rosterNote{margin:0 0 12px;font-size:14px}
+#rosterFile{max-width:100%;margin:7px 0}
+#rosterFile::file-selector-button{background:#eee9ff;color:#4f388f;border:none;border-radius:6px;padding:8px;cursor:pointer}
+.owner select.assigned{color:#493886;border-color:#d1c9ea;background:#f8f6ff}
+.owner select.missing{color:var(--amber);background:var(--cream)}
+
+select,input[type=text],input[type=date]{background:white;border:1px solid #d5d9e3;border-radius:8px;padding:9px 10px;min-width:0;width:100%;font-size:14px;line-height:1.3}
+select{font-weight:560;padding-right:3px}
+select.todo{background:#ebf9f4;color:var(--green);border-color:#addbce}
+select.hold{background:#fffaf0;color:var(--amber);border-color:#ead6b0}
+select.linked{background:#f6f3ff;color:var(--violet);border-color:#d6cef4}
+.edit{width:36px;height:36px;color:#565e74;padding:0;justify-self:end}
+.foot{padding:18px 22px;border-top:1px solid var(--line);background:#fcfcfe;gap:16px}
+.foot strong{display:block;font-weight:650;font-size:15px}
+.foot .muted{margin-top:2px}
+.foot button{flex-shrink:0}
+.end{margin-top:18px;flex-wrap:wrap}
+.end .inline{gap:4px;flex-wrap:wrap}
+.demo{background:#edebf8;border-radius:12px;padding:16px 19px;margin-top:22px;display:flex;align-items:center;gap:18px;justify-content:space-between;color:#443973;font-size:14px}
+.demo strong{font-size:14px;display:block;margin-bottom:3px}
+.demo button{background:transparent;color:#433278;flex-shrink:0;border-color:#c5bde3}
+.demo button:hover{background:white}
+.check{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}
+input[type=checkbox]{accent-color:var(--violet);width:17px;height:17px;margin:0;flex-shrink:0}
+.receipt{padding:17px 22px;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center}
+.receipt .action{align-items:center}
+.receipt .muted{margin-top:4px}
+.receipt .link{font-weight:670}
+.notice{color:var(--green);background:#ecf9f5;border-bottom:1px solid #d5ece3;padding:18px 22px;display:flex;align-items:center;gap:14px}
+.notice svg{height:25px;width:25px}
+.notice.warn{background:#fff4df;color:var(--amber);border-color:#f1ddba}
+.notice h2{font-size:18px;margin-bottom:3px}
+dialog{border:none;border-radius:17px;color:var(--ink);width:min(540px,94%);padding:0;max-height:92dvh;box-shadow:0 18px 80px #18183635}
+dialog::backdrop{background:#19163169}
+.dh,.db,.df{padding:19px 23px}
+.dh{border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dh h2{font-size:20px}
+.dh button{padding:4px}
+.db{display:grid;gap:16px}
+.df{display:flex;justify-content:flex-end;align-items:center;gap:12px;border-top:1px solid var(--line);background:#fbfbfd}
+.field{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;min-width:0}
+.quote{font-size:15px;padding:13px 16px;border-left:3px solid var(--violet);background:var(--lilac);border-radius:3px 9px 9px 3px;color:#332967}
+.quote small{display:block;font-weight:600;color:var(--violet);margin-bottom:5px}
+.warning{padding:12px 14px;background:var(--cream);color:var(--amber);border-radius:8px;font-size:14px}
+.compare{background:#f5f6fa;padding:14px;border:1px solid var(--line);border-radius:10px}
+.db .title{margin:5px 0}
+.db .mini{border-top:1px solid var(--line);padding-top:12px;font-size:14px}
+.db .mini .muted{margin-top:4px}
+.alert{color:#902c22;padding:0 23px 15px;font-size:14px}
+.alert:empty{display:none}
+#docview{width:min(950px,93%)}
+#docview .around{margin-bottom:20px}
+article{background:white;padding:clamp(19px,4vw,48px);border:1px solid var(--line);border-radius:15px;line-height:1.65}
+article h1{font-size:32px}
+article h2{color:#443577;margin:34px 0 13px;border-top:1px solid var(--line);padding-top:24px}
+article h3{margin:22px 0 11px;font-size:17px}
+article p,article ul,article ol{margin:13px 0}
+article li{margin:7px 0}
+article ul,article ol{padding-left:22px}
+article code{font-size:.91em;background:var(--lilac);color:#403473;border-radius:4px;padding:1px 3px}
+article pre{padding:14px;background:var(--lilac);white-space:pre-wrap;overflow-wrap:anywhere;border-radius:9px}
+article a,article code{overflow-wrap:anywhere}
+.scroll{overflow:auto;margin:17px 0}
+table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.5;text-align:left;min-width:560px}
+td,th{border:1px solid var(--line);vertical-align:top;padding:10px}
+th{background:#f2effa}
+tbody tr:nth-child(even){background:#fbfbfd}
+@media(max-width:850px){
+ .rows{grid-template-columns:minmax(0,1fr) 146px 148px 32px;gap:12px;padding:16px}
+ .action{gap:10px}
+ .summary,.foot{padding:16px}
+ .bar>.chip{display:none}
+ .tile{width:32px;height:32px}
+ .edit{width:32px;height:32px}
+}
+@media(max-width:710px){
+ .wrap,#docview{width:92%}
+ main{padding-top:22px}
+ .bar{flex-wrap:wrap;padding:13px 0 10px}
+ .name{font-size:17px}
+ .bar>.chip{display:inline-flex;order:2;font-size:11px}
+ nav{order:3;flex:1 0 100%;width:100%}
+ nav button{flex:1;padding:9px 3px}
+ .context,.foot,.demo{flex-direction:column;align-items:stretch}
+ .context{gap:16px;margin-bottom:16px}
+ .cycle{width:100%;max-width:none;min-width:0}
+ .cycle span:first-child{align-items:start}
+ .subtitle{font-size:14px}
+ .summary{gap:10px}
+ .summary h2{font-size:17px}
+ .rows.head{display:none}
+ .rows{grid-template-columns:minmax(0,1fr) minmax(92px,.78fr) 36px;gap:13px 9px;padding:17px 14px}
+ .rows>.action{grid-column:1/3;align-self:start}
+ .rows>.edit{grid-row:1;grid-column:3;align-self:start}
+ .rows>.dest{grid-column:2/4}
+ .rows>.owner{font-size:13px;align-self:end}
+ .owner>span,.dest>span{display:block;color:var(--dim);font-size:12px;margin-bottom:4px}
+ .rows>.dest{grid-row:2}
+ .rosterLine{gap:4px}
+ .rosterLine button{padding:5px 0}
+ .title{font-size:15px}
+ .ref{font-size:12px}
+ select{font-size:13px}
+ .foot{gap:13px}
+ .foot .primary{min-height:45px}
+ .demo{gap:12px;margin-top:15px;padding:15px}
+ .end{gap:14px}
+ .receipt{padding:15px;grid-template-columns:1fr;gap:6px;justify-items:start}
+ .receipt>.link{margin-left:38px}
+ .pair{grid-template-columns:1fr}
+ .dh,.db,.df{padding:16px}
+ .dh h2{font-size:18px}
+ .db{grid-template-columns:minmax(0,1fr)}
+ .df button{padding:10px 12px}
+ .tag{font-size:11px}
+ article h1{font-size:26px}
+ article{font-size:14px}
+}
+@media(max-width:395px){.name{font-size:15px;gap:6px}.logo{width:31px;height:31px}.bar>.chip{padding:4px 7px}.rows .tile{display:none}.rows{grid-template-columns:minmax(0,1fr) 94px 31px}.ref{gap:4px}.choice{gap:5px}.tag{padding:4px 6px}}
+@media(max-width:385px){
+ .rows>.owner,.rows>.dest{grid-column:1/4}
+ .rows>.dest{grid-row:3}
+ .rows{gap:10px}
+}
+@media print{
+ @page{size:A4;margin:16mm}
+ body{background:white;color:#151c2d;font-size:10pt}
+ .top,#prototype,#docview>.around,dialog{display:none!important}
+ #docview[hidden],#docview{display:block!important;width:100%;margin:0;padding:0}
+ article{padding:0;border:0;line-height:1.45}
+ article h2,article h3,article h1{break-after:avoid}
+ article h2{font-size:15pt;margin:16px 0 9px;padding-top:12px}
+ article h3{font-size:12pt}
+ table{font-size:9pt;min-width:0}
+ tr,li,pre{break-inside:avoid}
+ td,th{padding:6px}
+ .scroll{overflow:visible}
+}
+</style>
+</head>
+<body>
+<header class="top">
+<div class="bar wrap">
+<div class="name"><span class="logo"><svg viewBox="0 0 24 24"><path d="M5 18H4a2 2 0 0 1-2-2V6a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v10a2 2 0 0 1-2 2H11l-6 4z"/><path d="m8 10 3 3 5-5"/></svg></span>Chatroom <span class="slash">/</span> Plane</div>
+<nav aria-label="Contenu"><button id="reviewTab" aria-pressed="true" onclick="view(false)">Simuler la revue</button><button id="studyTab" aria-pressed="false" onclick="view(true)">Lire l’étude</button></nav>
+<span class="chip">Simulation · Plane 1.5.1</span>
+</div>
+</header>
+<main id="prototype" class="wrap">
+<div class="context"><div><div class="meta">Réunion du 21 décembre 2026</div><h1 id="pageTitle" tabindex="-1">Actions de la réunion</h1><p class="subtitle" id="subtitle"></p></div><div id="target"></div></div>
+<div id="roster"></div><div class="warning" id="rosterNote" role="status" hidden></div><div id="content"></div>
+<div class="end"><div class="inline muted">Aucun envoi vers Plane · Actions fictives</div><button id="reset" class="ghost" onclick="resetDemo()">Recommencer</button></div>
+<noscript>Ouvrez ce fichier dans un navigateur avec JavaScript pour simuler la revue. L’étude reste disponible ci-dessous.</noscript>
+</main>
+<main id="docview" class="wrap">
+<div class="around"><span class="chip">Étude de conception</span><button onclick="window.print()">Imprimer l’étude</button></div>
+<article>
+<h1>De la réunion au prochain cycle Plane</h1>
+<p>La colonne « Responsable » permet d’attribuer chaque action à un membre du salon. La simulation utilise le salon connecté avec le paramètre <code>?room=</code>, ou les noms d’exemple et un import facultatif hors ligne. Aucune écriture dans Plane Community 1.5.1.</p>
+<p>Après la réunion, les participants relisent les propositions. Le pilote choisit en lot les engagements du cycle. Une action validée produit au plus un ticket par projet.</p>
+<h2>Tester le scénario</h2>
+<ol>
+<li>Dans « Simuler la revue », cliquez sur « Charger l’exemple ». Choisissez un responsable pour la première ligne puis cliquez sur « Vérifier le lot ».</li>
+<li>Gardez la simulation de coupure activée et confirmez. Deux tickets sont créés et un troisième est relié. La question conditionnelle reste dans la chatroom.</li>
+<li>Reprenez la planification. Vérifiez dans la vue Plane simulée que CHAT-185 conserve son numéro et entre dans le cycle. CHAT-186 reste au backlog.</li>
+</ol>
+<h2>Lire l’étude complète</h2>
+<p>Consultez <a href="../tickets/CHAT-PLANE-001.md" target="_blank" rel="noopener noreferrer">CHAT-PLANE-001.md</a> dans le dépôt. Le document couvre les choix produit, les contrats d’API, les droits et les critères de recette.</p>
+</article>
+</main>
+<dialog id="modal" aria-labelledby="modalHeading"><form id="form" autocomplete="off">
+<div class="dh"><h2 id="modalHeading"></h2><button class="ghost" type="button" aria-label="Fermer" onclick="closeModal()">✕</button></div>
+<div class="db" id="modalBody"></div><div role="alert" class="alert" id="alert"></div>
+<div class="df"><button type="button" id="dismiss" onclick="closeModal()">Annuler</button><button id="submitBtn" type="submit" class="primary">Enregistrer</button></div>
+</form></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const esc=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const paths={
+ backlog:'M4 5h16M4 11h16M4 17h10',
+ todo:'M5 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 2v5M16 2v5M3 10h18m-13 5 3 3 5-5',
+ hold:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9 9a3 3 0 1 1 4.5 2.6C12.2 12.3 12 13 12 14m0 3v.1',
+ linked:'M9 15l6-6m-5-2 3-3a5 5 0 0 1 7 7l-3 3m-3 3-3 3a5 5 0 0 1-7-7l3-3',
+ edit:'m4 15 11-11 5 5-11 11-6 1zM13 6l5 5',
+ quote:'M10 6H5v6h5v-2q0 7-5 8M21 6h-5v6h5v-2q0 7-5 8',
+ next:'M4 12h16m-6-6 6 6-6 6',
+ down:'m6 9 6 6 6-6',
+ person:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21q0-7 8-7t8 7',
+ ok:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM7 12l3 3 7-7',
+ problem:'M12 3 2 21h20ZM12 10v4m0 3v.1',
+ reset:'M4 5v6h6M4 11a8 8 0 1 1 3 7'
+};
+const icon=name=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[name]+'"/></svg>';
+const plural=(n,one,many=one+'s')=>n+' '+(n>1?many:one);
+const original=[
+ {name:'Alerter l’équipe quand le pipeline échoue',owner:null,confirmed:null,date:'2027-01-06',source:'Message de Hugo · 12 min 24 s',time:'12:24',quote:'@assistant je prends la mise en place de l’alerte sur les échecs du pipeline pour le 6 janvier.',dest:'backlog'},
+ {name:'Documenter la procédure de reprise',owner:null,date:'',time:'21:08',source:'Transcription · 21 min 08 s',quote:'On ajoute une fiche de reprise au guide d’exploitation. On décidera plus tard qui s’en charge.',dest:'backlog'},
+ {name:'Changer de fournisseur de transcription',owner:null,date:'',time:'31:42',source:'Transcription · 31 min 42 s',quote:'Si le coût augmente, on pourrait envisager un autre fournisseur. Attendons les chiffres.',dest:'hold',uncertain:true},
+ {name:'Vérifier le son sous Safari',owner:null,date:'',time:'38:05',source:'Transcription · 38 min 05 s',quote:'Il faut tester la réception audio sur Safari macOS. Il me semble qu’on a déjà un ticket.',dest:'hold',similar:true}
+];
+const choices={backlog:'Backlog',todo:'À faire',hold:'À clarifier',linked:'Relier CHAT-184',skip:'Écarter'};
+const preset={name:'Reprise',start:'2027-01-04',end:'2027-01-08'};
+let data,cycle,stage,interrupt,submit,editing;
+const fd=(d,full=false)=>new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:full?'long':'short',...(full?{year:'numeric'}:{}),timeZone:'UTC'}).format(new Date(d+'T12:00:00Z'));
+const period=()=>fd(cycle.start,cycle.start.slice(0,4)!==cycle.end.slice(0,4))+' – '+fd(cycle.end,true);
+const isNew=x=>['backlog','todo'].includes(x.dest);
+const lines=key=>data.filter(x=>x.dest===key);
+const total=()=>data.filter(isNew).length;
+const label=x=>x.dest==='todo'?'À faire · '+cycle.name:choices[x.dest];
+// Les identifiants sont locaux au salon. Le salon d'exemple n'est jamais
+// mélangé avec une réponse de l'API, même si les numéros sont identiques.
+const selectedRoom=new URLSearchParams(location.search).get('room');
+const connected=/^https?:$/.test(location.protocol)&&selectedRoom!==null;
+const demoMembers=[{id:1,name:'Hugo'},{id:2,name:'Léa'},{id:3,name:'Sam'}];
+let directory=new Map(),mode=connected?'live':'demo',roomId=null,loading=false,failed=false;
+
+function rosterFrom(rows,live){
+ if(!Array.isArray(rows))throw Error('Liste absente');
+ const allowed=new Map(),names=new Map();
+ for(const user of rows){
+  if(!user||typeof user!=='object')throw Error('Membre invalide');
+  // /api/users inclut parfois un superadministrateur de passage.
+  if(live&&(user.mentionable!==true||user.isBot!==false))continue;
+  if(user.isBot||user.mentionable===false||user.removed_at!=null||user.removedAt!=null)continue;
+  const {id,name}=user;
+  if(!Number.isSafeInteger(id)||id<1||allowed.has(id)||typeof name!=='string'||!name.trim()||name.length>200)
+   throw Error('Identifiant ou nom invalide');
+  const label=name.trim().normalize('NFC');
+  const key=label.toLocaleLowerCase('fr');
+  allowed.set(id,{label,key});
+  names.set(key,(names.get(key)||0)+1);
+ }
+ const entries=[...allowed].map(([id,{label,key}])=>[id,names.get(key)>1?label+' · #'+id:label]);
+ entries.sort(([a,x],[b,y])=>x.localeCompare(y,'fr')||a-b);
+ return new Map(entries);
+}
+const ownerName=x=>directory.get(x.owner)||(x.withdrawn?'À réattribuer':'Sans responsable');
+function ownerOptions(x){
+ const missing=x.withdrawn?'<option selected disabled value="missing">À réattribuer</option>':'';
+ return missing+opt('','Non attribué',x.withdrawn?null:x.owner||'')+
+  [...directory].map(([id,name])=>opt(id,name,x.owner)).join('');
+}
+function ownerSelect(x,i){
+ if(x.dest==='linked'||x.dest==='skip')return '<div class="owner muted">'+(x.dest==='linked'?'Ticket inchangé':'Écartée')+'</div>';
+ return `<label class="owner"><span>Responsable</span>
+ <select id="owner${i}" aria-label="Responsable de l’action ${i+1}" class="${x.withdrawn?'missing':x.owner?'assigned':''}" onchange="assign(${i},this.value)" ${!directory.size&&!x.withdrawn?'disabled':''}>${ownerOptions(x)}</select></label>`;
+}
+function assign(i,value){
+ const x=data[i],id=Number(value)||null;
+ if(loading||failed||stage!=='review'||(id!==null&&!directory.has(id)))return render();
+ x.owner=id;x.withdrawn=false;
+ render();$('owner'+i).focus();
+}
+function rosterBar(msg=''){
+ const offline=mode==='snapshot';
+ const title=connected?(Number.isSafeInteger(roomId)&&roomId>0?'Salon n° '+roomId:'Salon invalide'):offline?'Import du salon n° '+roomId:'Salon de démonstration';
+ const detail=failed?'Accès indisponible':loading?'Actualisation…':plural(directory.size,'membre');
+ $('roster').hidden=stage!=='review'&&!failed&&!data.some(x=>x.pending);
+ $('roster').innerHTML=`<div class="rosterLine"><div class="inline">${icon('person')}<strong>${esc(title)}</strong><span>${detail}</span></div>
+ <div class="inline">${offline?'<button class="link" onclick="demoRoster()">Revenir à la démo</button>':''}
+ <button id="membersBtn" class="link" onclick="${connected?'syncRoster()':'importRoster()'}" ${loading?'disabled':''}>${connected?'Actualiser':offline?'Actualiser l’import':'Importer un salon'}</button></div></div>`;
+ $('rosterNote').textContent=msg||(!failed&&!loading&&!directory.size?'Aucun membre autorisé. Vérifiez le salon.':offline?'Liste importée hors ligne. Importez un nouvel export pour refléter les changements.':'');
+ $('rosterNote').hidden=!$('rosterNote').textContent;
+ $('content').inert=loading||failed;
+ $('target').inert=loading||failed;
+ $('reset').disabled=loading||failed;
+}
+function demoRoster(){
+ if(connected)return;
+ mode='demo';roomId=null;directory=rosterFrom(demoMembers,false);resetDemo();
+}
+function importRoster(){
+ if(connected)return;
+ openModal('Importer les membres du salon',`<p>Choisissez le fichier JSON renvoyé par l’API de la chatroom pour un salon autorisé.</p>
+ <div class="compare"><code>GET /api/v1/rooms/{id}/members</code></div>
+ <label class="field">Fichier des membres<input type="file" id="rosterFile" accept=".json,application/json" required></label>
+ <small>La maquette conserve les identifiants et noms en mémoire jusqu’au rechargement. Changer de salon retire les attributions. Aucun jeton à saisir.</small>`,'Importer',async()=>{
+  const file=$('rosterFile').files[0];
+  if(!file||file.size>2*1024*1024)return error('Choisissez un fichier JSON de moins de 2 Mio.');
+  try{
+   const json=JSON.parse(await file.text());
+   if(!$('modal').open||!$('rosterFile')||$('rosterFile').files[0]!==file)return;
+   if(!Number.isSafeInteger(json.roomId)||json.roomId<1)throw Error('Salon absent');
+   const next=rosterFrom(json.members,false);
+   const same=mode==='snapshot'&&roomId===json.roomId;
+   mode='snapshot';roomId=json.roomId;closeModal();
+   replaceRoster(next,!same);
+  }catch{error('Export invalide. Vérifiez le numéro de salon et les identifiants uniques de ses membres.')}
+ });
+}
+function replaceRoster(next,changedRoom){
+ directory=next;
+ let removed=false;
+ for(const x of data){
+  if(changedRoom){
+   x.owner=null;x.confirmed=null;x.withdrawn=false;
+  }else if(x.owner&&!directory.has(x.owner)){
+   x.owner=null;x.withdrawn=true;removed=true;
+  }
+  if(!directory.has(x.confirmed))x.confirmed=null;
+ }
+ render();
+ if(removed)rosterBar('Un membre a été retiré du salon. Réattribuez ses actions ou choisissez explicitement « Non attribué » au backlog.');
+ else if(changedRoom)rosterBar('Salon chargé. Choisissez les responsables dans la liste de ce salon.');
+}
+// Uniquement si la maquette est servie par la chatroom avec ?room=<id>.
+// Même session et mêmes en-têtes que web/src/api.ts. Le fichier local
+// ne consulte jamais le stockage du navigateur ni l'API.
+async function syncRoster(){
+ if(!connected||loading)return false;
+ loading=true;
+ const initial=roomId===null;
+ roomId=Number(selectedRoom);
+ rosterBar();
+ const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);
+ try{
+  if(!/^[1-9]\d*$/.test(selectedRoom)||!Number.isSafeInteger(roomId))throw Error('room');
+  const token=localStorage.getItem('chat.token');
+  if(!token)throw Error('session');
+  const res=await fetch('/api/users',{mode:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,
+   headers:{Authorization:'Bearer '+token,'X-Chat-Room':selectedRoom}});
+  if(!res.ok)throw Error('session');
+  const next=rosterFrom((await res.json()).users,true);
+  if(localStorage.getItem('chat.token')!==token)throw Error('session');
+  const changed=failed||JSON.stringify([...next])!==JSON.stringify([...directory]);
+  failed=false;loading=false;
+  if(changed||initial){
+   if($('modal').open)closeModal();
+   replaceRoster(next,false);
+   if(!initial&&changed&&!data.some(x=>x.withdrawn))rosterBar('Les membres du salon ont changé. Vérifiez les attributions avant de confirmer.');
+  }else rosterBar();
+  return !changed;
+ }catch{
+  loading=false;failed=true;directory.clear();closeModal();
+  $('content').replaceChildren();$('target').replaceChildren();
+  rosterBar('Impossible de vérifier les membres. Vérifiez le numéro du salon et votre session dans la chatroom, puis actualisez.');
+  return false;
+ }finally{clearTimeout(timeout)}
+}
+async function withRoster(continuation){
+ if(!connected||await syncRoster())continuation();
+}
+const wrongDate=x=>x.date&&(x.date<cycle.start||x.date>cycle.end);
+const opt=(id,text,sel)=>'<option value="'+esc(id)+'" '+(id===sel?'selected':'')+'>'+esc(text)+'</option>';
+function options(row,selected){
+ return Object.entries(choices).filter(([id])=>id!=='linked'||row.similar).map(([id,t])=>opt(id,t,selected)).join('');
+}
+function view(study){
+ $('prototype').hidden=study;
+ $('docview').hidden=!study;
+ $('reviewTab').setAttribute('aria-pressed',String(!study));
+ $('studyTab').setAttribute('aria-pressed',String(study));
+ window.scrollTo(0,0);
+}
+function freshActions(){
+ const actions=structuredClone(original);
+ if(mode==='demo')actions[0].owner=actions[0].confirmed=demoMembers[0].id;
+ return actions;
+}
+function resetDemo(){
+ data=freshActions();cycle={...preset};stage='review';interrupt=false;render();window.scrollTo(0,0);
+}
+function example(){
+ const chosen=data[0].owner;
+ data=freshActions();cycle={...preset};data[0].dest='todo';data[3].dest='linked';interrupt=true;
+ if(chosen&&directory.has(chosen))data[0].owner=chosen;
+ render();
+ if(!data[0].owner){
+  rosterBar('Choisissez un responsable du salon pour la première action avant de vérifier le lot.');
+  $('owner0').focus();
+ }else $('review').focus();
+}
+function row(x,i){
+ const note=x.withdrawn?'Membre retiré':x.dest==='linked'?'Lien sans modification':x.similar?'Doublon possible':x.uncertain?'Hypothèse':x.owner?(x.date?'Échéance le '+fd(x.date):x.owner===x.confirmed?'Accord confirmé':'Accord à vérifier'):'Décision confirmée';
+ return `<div class="rows">
+ <div class="action"><span class="tile ${x.dest}">${icon(paths[x.dest]?x.dest:'backlog')}</span><div><span class="title">${esc(x.name)}</span>
+ <div class="ref"><button class="link" onclick="edit(${i})" aria-label="Source et détails de l’action ${i+1}">${icon('quote')} ${x.time} · ${x.similar?'Comparer':'Source'}</button> <span>·</span> <span>${esc(note)}</span></div></div></div>
+ ${ownerSelect(x,i)}
+ <label class="dest"><span>Destination</span><select class="${x.dest}" id="dest${i}" aria-label="Destination de l’action ${i+1}" onchange="changeDest(${i},this.value)">${options(x,x.dest)}</select></label>
+ <button class="edit" aria-label="Modifier l’action ${i+1}" onclick="edit(${i})">${icon('edit')}</button></div>`;
+}
+function changeDest(i,d){
+ const x=data[i];
+ if((d==='todo'&&(!x.owner||wrongDate(x)))||((x.uncertain||x.similar)&&['todo','backlog','linked'].includes(d))){
+  $('dest'+i).value=x.dest;edit(i,d);return;
+ }
+ if(d==='skip'){x.owner=null;x.withdrawn=false}
+ x.dest=d;render();$('dest'+i).focus();
+}
+function stats(){
+ return `<div class="choice" aria-live="polite">
+ <span class="tag">${lines('backlog').length} au backlog</span>
+ <span class="tag ok">${lines('todo').length} à faire</span>
+ ${lines('linked').length?'<span class="tag linked">1 lien</span>':''}
+ ${lines('hold').length?'<span class="tag wait">'+lines('hold').length+' à revoir</span>':''}
+ ${lines('skip').length?'<span class="tag">'+plural(lines('skip').length,'écartée')+'</span>':''}</div>`;
+}
+function render(){
+ rosterBar();
+ const r=stage==='review';
+ $('pageTitle').textContent=r?'Actions de la réunion':'Bilan de publication';
+ $('subtitle').textContent=r?'Projet Chatroom · Choisissez les actions à engager dans le prochain cycle.':'Projet Chatroom · Résultats simulés de la réunion du 21 décembre.';
+ $('target').innerHTML=`<button class="cycle" ${r?'onclick="pickCycle()"':'disabled'}><span><small>${r?'Cycle cible':'Cycle retenu'} · Europe/Paris</small><span>${esc(cycle.name)} · ${esc(period())}</span></span>${icon(r?'down':'todo')}</button>`;
+ if(!r){results();return}
+ const n=total(),l=lines('linked').length;
+ const summary=[n?plural(n,'création'):'',l?'1 lien vers CHAT-184':''].filter(Boolean).join(' et ')||'Aucune publication';
+ $('content').innerHTML=`<div class="panel">
+ <div class="summary"><h2>4 actions proposées</h2>${stats()}</div>
+ <div class="rows head" aria-hidden="true"><div>Action et source</div><div>Responsable</div><div>Destination</div><div></div></div>
+ ${data.map(row).join('')}
+ <div class="foot"><div><strong>${summary}</strong><div class="muted">Les sources et le compte rendu restent dans la chatroom.</div></div>
+ <button id="review" class="primary" onclick="preview()" ${n+l?'':'disabled'}>Vérifier le lot ${icon('next')}</button></div></div>
+ <div class="demo"><div><strong>Tester la reprise après une coupure</strong>Chargez le scénario proposé, puis vérifiez le lot. La connexion sera interrompue après la création du premier ticket à planifier.</div>
+ <button id="example" onclick="example()">Charger l’exemple</button></div>`;
+}
+function openModal(heading,body,ok,fn){
+ $('modalHeading').textContent=heading;$('modalBody').innerHTML=body;
+ $('alert').textContent='';$('submitBtn').textContent=ok;$('submitBtn').hidden=!ok;
+ $('dismiss').textContent=ok?'Annuler':'Fermer';submit=fn;
+ if(!$('modal').open)$('modal').showModal();
+ $('modal').scrollTop=0;
+}
+function closeModal(){
+ $('modal').close();$('modalBody').replaceChildren();submit=null;
+}
+$('modal').addEventListener('cancel',e=>{e.preventDefault();closeModal()});
+function error(msg){$('alert').textContent=msg;$('alert').scrollIntoView({block:'nearest'});return false}
+$('form').onsubmit=e=>{e.preventDefault();if(submit)submit()};
+function edit(i,d=data[i].dest){
+ const x=data[i];
+ const comparison=x.similar?`<div class="compare"><div class="tag linked">CHAT-184 · En cours</div><div class="title">Tester l’audio entrant sur Safari macOS</div><p class="muted">Relier conserve l’état, le responsable et le cycle du ticket existant.</p><button class="link" type="button" onclick="$('actionDest').value='linked';editFields()">${icon('linked')} Relier ce ticket</button></div>`:'';
+ openModal('Revoir l’action '+(i+1),`<div class="quote"><small>${esc(mode!=='demo'&&i===0?'Message fictif · 12 min 24 s':x.source)} · Privé</small>« ${esc(x.quote)} »</div>
+ ${comparison}
+ <label class="field">Destination<select id="actionDest" onchange="editFields()">${options(x,d)}</select></label>
+ <label class="field">Titre de l’action<input type="text" required maxlength="255" id="actionName" value="${esc(x.name)}"></label>
+ <div class="pair" id="ownerFields"><label class="field">Responsable<select id="owner" onchange="editFields()">${ownerOptions(x)}</select></label>
+ <label class="field">Échéance facultative<input type="date" id="due" min="2026-01-01" max="2099-12-31" value="${esc(x.date)}"></label></div>
+ <p class="muted" id="rule"></p>
+ <label id="decisionLine" class="check" hidden><input type="checkbox" id="decision">L’équipe a confirmé cette décision.</label>
+ <label id="distinctLine" class="check" hidden><input type="checkbox" id="distinct">Cette action est distincte de CHAT-184.</label>`,'Enregistrer',()=>{
+ const dest=$('actionDest').value,name=$('actionName').value.trim(),owner=Number($('owner').value)||null,date=$('due').value;
+ if(!name)return error('Précisez le titre.');
+ const pending={dest,name,owner,date,withdrawn:false};
+ if(dest!=='skip'&&dest!=='linked'&&($('owner').value==='missing'||(owner&&!directory.has(owner))))return error('Choisissez un membre du salon ou « Non attribué ».');
+ if(isNew(pending)){
+  if(dest==='todo'&&!owner)return error('Pour ce cycle, choisissez un volontaire confirmé ou laissez l’action au backlog.');
+  if(dest==='todo'&&wrongDate(pending))return error('Cette date est hors du cycle. Ajustez-la, retirez-la ou choisissez le backlog.');
+  if(x.uncertain&&!$('decision').checked)return error('La source est conditionnelle. Confirmez la décision ou gardez l’action à clarifier.');
+  if(x.similar&&!$('distinct').checked)return error('Vérifiez qu’il ne s’agit pas du ticket CHAT-184.');
+  x.uncertain=false;if(x.similar)x.similar=false;
+ }
+ if(dest==='linked'||dest==='skip'){pending.owner=null;pending.date=''}
+ Object.assign(x,pending);closeModal();render();$('dest'+i).focus();
+ });
+ editing=i;editFields();
+}
+function editFields(){
+ const x=data[editing],dest=$('actionDest').value,enabled=isNew({dest});
+ $('ownerFields').hidden=dest==='linked'||dest==='skip';$('due').disabled=$('ownerFields').hidden;
+ $('decisionLine').hidden=!enabled||!x.uncertain;
+ $('distinctLine').hidden=!enabled||!x.similar;
+ $('rule').textContent=dest==='linked'?'Seul un lien sera conservé dans la chatroom.':dest==='todo'?'Un volontaire confirmé est requis. Cycle du '+period()+'.':dest==='backlog'?'Sans volontaire, le ticket restera explicitement non attribué.':'Aucune information ne sera envoyée à Plane.';
+ $('alert').textContent='';
+}
+function pickCycle(){
+ openModal('Choisir le cycle',`<label class="field">Projet Chatroom<select id="which" onchange="$('newFields').hidden=this.value!=='new'">
+ <option value="preset">Reprise · 4 – 8 janvier 2027</option>
+ ${cycle.custom?'<option value="custom" selected>'+esc(cycle.name)+' · '+esc(period())+'</option>':''}
+ <option value="new">+ Créer un cycle fictif</option></select></label>
+ <div id="newFields" hidden><label class="field">Nom du cycle<input type="text" id="cycleName" maxlength="80" placeholder="Cycle de janvier"></label>
+ <div class="pair" style="margin-top:12px"><label class="field">Début<input type="date" id="start" min="2026-12-22" max="2099-12-31"></label>
+ <label class="field">Fin<input type="date" id="end" min="2026-12-22" max="2099-12-31"></label></div></div>
+ <p class="muted">Fuseau Europe/Paris. Dans cet exemple, les cycles parallèles sont désactivés. Vérifiez les échéances en cas de changement.</p>`,'Valider le cycle',()=>{
+ const val=$('which').value;
+ if(val==='new'){
+  const name=$('cycleName').value.trim(),start=$('start').value,end=$('end').value;
+  if(!name||!start||!end||start>end)return error('Saisissez un nom et deux dates dans l’ordre.');
+  if([preset,cycle].some(c=>c.name.toLowerCase()===name.toLowerCase()||(start<=c.end&&end>=c.start)))return error('Ce nom ou ces dates entrent en conflit avec un autre cycle.');
+  cycle={name,start,end,custom:true};
+ }else if(val==='preset')cycle={...preset};
+ closeModal();render();
+ });
+}
+function attributes(x){
+ return x.dest==='linked'?'Lier CHAT-184 dans la chatroom · Ticket inchangé':[label(x),ownerName(x),x.date?fd(x.date,true):'Sans échéance'].join(' · ');
+}
+function preview(){withRoster(openReview)}
+function openReview(){
+ const n=total(),l=lines('linked').length;
+ const missing=data.findIndex(x=>isNew(x)&&(x.withdrawn||(x.owner&&!directory.has(x.owner))||(x.dest==='todo'&&!x.owner)));
+ if(missing>=0){edit(missing);error('Choisissez un responsable du salon pour le cycle ou confirmez « Non attribué » au backlog.');return}
+ const unconfirmed=data.filter(x=>isNew(x)&&x.owner&&x.owner!==x.confirmed);
+ const invalid=data.findIndex(x=>x.dest==='todo'&&wrongDate(x));
+ if(invalid>=0){edit(invalid);error('Le cycle a changé. Vérifiez le responsable et l’échéance.');return}
+ const btn=[n?'Créer '+plural(n,'ticket'):'',l?(n?'relier 1 existant':'Relier CHAT-184'):''].filter(Boolean).join(' et ');
+ const list=data.filter(x=>isNew(x)||x.dest==='linked').map(x=>`<div class="mini"><strong>${esc(x.name)}</strong><div class="muted">${esc(attributes(x))}</div></div>`).join('');
+ openModal('Vérifier le lot',`<div><strong>Plane · Projet Chatroom</strong><p class="muted">${n?'Les membres du projet verront les nouveaux tickets.':'Aucun nouveau ticket.'} Les extraits et la transcription restent privés.</p></div>
+ ${list}
+ ${lines('todo').length?`<div class="compare"><b>Cycle ${esc(cycle.name)} · ${esc(period())}</b><div class="muted">${[...directory].map(([id,name])=>{const n=lines('todo').filter(x=>x.owner===id).length;return n?esc(name)+' · '+plural(n,'action'):''}).filter(Boolean).join(' / ')}</div></div>
+ <label class="check"><input type="checkbox" id="cut" ${interrupt?'checked':''}>Simuler une coupure avant le rattachement au cycle</label>`:''}
+ ${unconfirmed.length?`<label class="check"><input type="checkbox" id="accepted">J’ai vérifié l’accord des responsables choisis pour ce lot.</label>`:''}
+ <p class="muted">Simulation locale, sans écriture sur le serveur.</p>`,btn,async()=>{
+ if(unconfirmed.length&&!$('accepted').checked)return error('Vérifiez l’accord des responsables choisis avant de confirmer.');
+ const current=submit;
+ if(connected&&(!(await syncRoster())||!$('modal').open||current!==submit))return;
+ interrupt=!!$('cut')?.checked;
+ let seq=185,failOnce=interrupt;
+ for(const x of data){
+  if(isNew(x)){x.code='CHAT-'+seq++;x.pending=failOnce&&x.dest==='todo';if(x.pending)failOnce=false}
+  if(x.dest==='linked')x.code='CHAT-184';
+ }
+ stage='result';closeModal();render();$('pageTitle').focus();window.scrollTo(0,0);
+ });
+}
+function receipt(x,i){
+ const status=x.pending?'Créé au backlog · Ajout au cycle interrompu':x.dest==='hold'?'À clarifier dans la chatroom':x.dest==='skip'?'Écartée de ce lot':x.dest==='linked'?'Lien enregistré · Ticket inchangé':attributes(x);
+ const style=x.pending?'problem':x.dest;
+ return `<div class="receipt"><div class="action"><span class="tile ${style}">${icon(paths[style]?style:'backlog')}</span><div><span class="title">${esc(x.name)}</span><div class="muted">${esc(status)}</div></div></div>
+ ${x.code?`<button class="link" onclick="ticket(${i})">${esc(x.code)} ${icon('next')}</button>`:'<span class="tag">Hors Plane</span>'}</div>`;
+}
+function results(){
+ const pending=data.find(x=>x.pending),done=lines('todo').length-(pending?1:0);
+ const desc=[plural(total(),'création'),done+' dans le cycle',lines('linked').length?'1 lien conservé':'',lines('hold').length?lines('hold').length+' à revoir':''].filter(Boolean).join(' · ');
+ $('content').innerHTML=`<div class="panel"><div role="status" class="notice ${pending?'warn':''}">${icon(pending?'problem':'ok')}<div><h2>${pending?'Planification à reprendre':'Publication simulée terminée'}</h2><p>${desc}</p></div></div>
+ ${data.map(receipt).join('')}
+ <div class="foot">${pending?`<div><strong>${pending.code} existe déjà.</strong><p class="muted">Seuls le cycle et l’état « À faire » restent à vérifier.</p></div><button class="primary" id="retry" onclick="retry()">Reprendre la planification ${icon('next')}</button>`:`<div><strong>${interrupt?'Reprise réussie sans doublon.':'Tous les choix du lot ont été traités.'}</strong><p class="muted">Ouvrez un numéro pour voir le ticket simulé.</p></div><button class="primary" id="seePlane" onclick="board()">Voir dans Plane ${icon('next')}</button>`}</div></div>`;
+}
+function retry(){
+ withRoster(()=>{
+  if(data.some(x=>x.pending&&(x.withdrawn||!directory.has(x.owner)))){
+   rosterBar('Le responsable n’est plus membre de ce salon. Reprise suspendue.');
+   return;
+  }
+  data.forEach(x=>{x.pending=false});results();$('seePlane').focus();
+ });
+}
+function ticket(i){
+ const x=data[i],existing=x.dest==='linked';
+ openModal('Plane · '+x.code,`<div><span class="tag linked">Ticket fictif</span><h2 style="margin-top:10px">${existing?'Tester l’audio entrant sur Safari macOS':esc(x.name)}</h2></div>
+ <div class="compare">${existing?'En cours · Responsable inchangé':esc(attributes(x.pending?{...x,dest:'backlog'}:x))}</div>
+ <p class="muted">${existing?'La liaison reste dans la chatroom.':'Aucun extrait de réunion n’est joint au ticket.'}</p>`,'',null)
+}
+function board(){
+ const list=key=>lines(key).map(x=>`<div class="mini"><strong>${x.code} · ${esc(x.name)}</strong><p class="muted">${esc(ownerName(x))}</p></div>`).join('')||'<div class="muted">Aucun nouveau ticket</div>';
+ openModal('Plane · Projet Chatroom',`<p class="muted">Vue simulée des créations du lot uniquement.</p><div><span class="tag ok">À faire · ${esc(cycle.name)}</span> <small>${esc(period())}</small></div>${list('todo')}<div><span class="tag">Backlog · Hors cycle</span></div>${list('backlog')}${lines('linked').length?'<p class="muted">CHAT-184 reste en cours. Aucun doublon créé.</p>':''}`,'',null);
+}
+$('reset').innerHTML=icon('reset')+' Recommencer';
+view(false);
+if(connected){
+ data=freshActions();cycle={...preset};stage='review';interrupt=false;
+ syncRoster();
+ window.addEventListener('focus',()=>{if(stage==='review'&&!$('modal').open)syncRoster()});
+ window.addEventListener('storage',e=>{if(e.key==='chat.token'||e.key===null)location.reload()});
+}else demoRoster();
+</script>
+</body></html>
