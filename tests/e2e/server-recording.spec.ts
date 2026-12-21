@@ -52,6 +52,9 @@ test('REC serveur continue après la fermeture du premier navigateur, avec piste
   for (const name of ['Anne', 'Hugo']) db.createUser(name, hashPassword('motdepasse123'));
   db.close();
   let reportRequest = '';
+  let sent = 0, bytes = 0;
+  let answer!: () => void;
+  const firstResponse = new Promise<void>(resolve => { answer = resolve; });
   const mock = provider(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -68,13 +71,16 @@ test('REC serveur continue après la fermeture du premier navigateur, avec piste
     }
     const wav = data.indexOf('RIFF');
     const samples = data.subarray(wav + 44, wav + 44 + data.readUInt32LE(wav + 40));
+    sent++;
+    if (sent === 1) await firstResponse;
+    bytes += samples.length + 44;
     const text = strength(samples, 440) > strength(samples, 880) ? 'Fréquence basse' : 'Fréquence haute';
     res.end(JSON.stringify({ text }));
   });
   await new Promise<void>(ok => mock.listen(0, '127.0.0.1', ok));
   const url = 'http://127.0.0.1:' + (mock.address() as AddressInfo).port;
   const ctx = createServer(loadConfig({ JWT_SECRET: 'browser-rec-tests', FILE_STORAGE_MIN_FREE_MB: '0',
-    CALL_SEGMENT_SECONDS: '5', STT_BASE_URL: url, LLM_MODEL: 'mock', LLM_BASE_URL: url }), dir, () => ({
+    CALL_SEGMENT_SECONDS: '5', STT_COST_PER_AUDIO_MIN: '0.0032', STT_BASE_URL: url, LLM_MODEL: 'mock', LLM_BASE_URL: url }), dir, () => ({
     health: async () => ({ status: 'ok', agent: 'linguard', version: 'test', api: 'v1' }),
     analyze: async (texts: string[]) => ({ texts: texts.map(() => []), model_errors: [] }),
   }));
@@ -86,12 +92,28 @@ test('REC serveur continue après la fermeture du premier navigateur, avec piste
     await join(b, base, 'Hugo', 880);
     await a.locator('button:has(svg[data-testid="FiberManualRecordIcon"])').click();
     await expect(b.getByText('REC serveur · 2/2 micros')).toBeVisible({ timeout: 8500 });
+    const monitor = b.getByRole('button', { name: /Suivi STT/ });
+    await expect(monitor).toContainText('En attente du premier envoi');
+    await expect(a.getByRole('button', { name: /Suivi STT/ })).toBeVisible();
+    await expect(monitor).toContainText('1 en cours', { timeout: 12000 });
+    await expect(monitor).toContainText('Estimation en attente');
+    answer();
     const feed = b.getByRole('log', { name: 'Transcription de la réunion' });
     await expect(feed).toContainText('Anne Fréquence basse', { timeout: 12000 });
     await expect(feed).toContainText('Hugo Fréquence haute');
+    await expect(monitor).toContainText('2 envois');
+    await expect(monitor).toContainText(/0,000[0-9]+ USD/);
     await b.screenshot({ path: testInfo.outputPath('micros.png') });
+    await monitor.click();
+    const detail = b.getByRole('dialog', { name: 'Flux de transcription' });
+    await expect(detail).toContainText('Anne');
+    await expect(detail).toContainText('Hugo');
+    await expect(detail).toContainText('2 sur 2 transcrits');
+    await b.screenshot({ path: testInfo.outputPath('flux.png'), animations: 'disabled' });
+    await detail.getByRole('button', { name: 'Fermer le suivi STT' }).click();
+    await expect(detail).toBeHidden();
     await a.close();
-    await b.getByRole('button', { name: 'Couper le micro', exact: true }).click();
+    await b.getByRole('button', { name: 'Couper le micro', exact: true }).click({ timeout: 5000 });
     await expect(b.getByText(/micros · Muet/)).toBeVisible();
     // Laisser le serveur sceller une fenêtre contenant le silence, puis reprendre la parole.
     await expect.poll(() => ctx.db.recordingSegments.liveStats(1).segments, { timeout: 8000 }).toBeGreaterThanOrEqual(2);
@@ -104,6 +126,17 @@ test('REC serveur continue après la fermeture du premier navigateur, avec piste
     expect(reportRequest).toContain('[Micro · Anne] Fréquence basse');
     expect(reportRequest).toContain('[Micro · Hugo] Fréquence haute');
     expect(reportRequest).toContain('engagement explicite');
+    expect(reportRequest).not.toContain('Coût STT');
+    const total = ctx.db.sttUsage.latest(1)!.total;
+    expect(total.sent).toBe(sent);
+    expect(total.bytes).toBe(bytes);
+    expect(total.seconds).toBeCloseTo((bytes - 44 * sent) / 32000, 5);
+    expect(total.costUsd).toBeCloseTo(total.seconds / 60 * 0.0032, 9);
+    await expect(monitor).toContainText(total.costLabel);
+    const report = ctx.db.listFiles(20).find(f => f.meeting_artifact === 'report')!;
+    const markdown = fs.readFileSync(path.join(dir, 'uploads', report.path), 'utf8');
+    expect(markdown).toContain('**Coût STT estimé de la prise** · ' + total.costLabel);
+    await expect(b.getByRole('region', { name: 'Réunion en direct' })).toContainText(total.costLabel);
     const audio = ctx.db.callFiles(1).filter(f => f.meeting_artifact === 'recording');
     expect(audio).toHaveLength(1);
     expect(audio[0].name).toMatch(/\.webm$/);
@@ -123,6 +156,7 @@ test('REC serveur continue après la fermeture du premier navigateur, avec piste
     expect(text).toContain('[Micro · Hugo] Fréquence haute');
     expect(text).not.toContain('[Micro · Hugo] Fréquence basse');
   } finally {
+    answer();
     await a.close(); await b.close(); await ctx.close();
     mock.closeAllConnections(); mock.close();
     fs.rmSync(dir, { recursive: true, force: true });

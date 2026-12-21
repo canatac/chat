@@ -1,4 +1,5 @@
 import GraphicEqIcon from '@mui/icons-material/GraphicEq';
+import SttMonitor from './SttMonitor';
 import MeetingLive from './MeetingLive';
 import ChatOutlinedIcon from '@mui/icons-material/ChatOutlined';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
@@ -524,6 +525,7 @@ export default function CallDialog({ open, onClose, user, users, socket, call, r
           <Tooltip title={expanded ? 'Quitter le plein écran' : 'Plein écran'}><IconButton aria-label={expanded ? 'Quitter le plein écran' : 'Plein écran'} onClick={() => void toggleFullscreen()}>{expanded ? <FullscreenExitIcon /> : <FullscreenIcon />}</IconButton></Tooltip>
         </>}
       </DialogTitle>
+      {open && joined && visibleCall && <SttMonitor key={visibleCall.id} call={visibleCall} socket={socket} />}
       <DialogContent dividers sx={{ p: 0, display: 'grid', position: 'relative', minHeight: 0,
         gridTemplateColumns: !desktop ? 'minmax(0, 1fr)' : showLive && sidePanel ? 'minmax(0, 1fr) clamp(360px, 42%, 650px)'
           : showChat ? 'minmax(0, 1fr) 380px' : 'minmax(0, 1fr)',

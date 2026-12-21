@@ -624,6 +624,10 @@ test('STT simulé : upload recording → transcription déposée + coût/min tra
       const usage = ctx2.db.statsOverview();
       assert.ok(usage.llmCalls >= 1);
       assert.ok(usage.costUsd > 0);
+      const metered = ctx2.db.sttUsage.latest(call.id)!;
+      assert.equal(metered.total.costUsd, usage.costUsd);
+      assert.equal(metered.total.seconds, 42);
+      assert.equal(metered.streams[0].name, 'Audio mixé');
       sttSrv.closeAllConnections?.();
       sttSrv.close();
       await ctx2.close();

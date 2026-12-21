@@ -165,7 +165,7 @@ export class RecordingProcessor {
             if (p.phase === 'done' && !info.completed) info.total = info.completed = 1;
             if (p.durationSeconds !== undefined) info.durationSeconds = p.durationSeconds;
             if (p.phase !== 'done') this.options.changed();
-          });
+          }, 'file', take ? segments.observeStt(take) : undefined);
         text = result.text.trim();
         db.insertUsage({ userId, messageId: file.message_id, command: 'stt', provider: config.STT_PROVIDER, model: config.STT_MODEL,
           promptTokens: 0, completionTokens: 0, totalTokens: 0,

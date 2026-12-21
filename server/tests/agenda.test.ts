@@ -149,7 +149,9 @@ test('planifie, recueille les réponses, relie un compte rendu et interroge les 
   assert.deepEqual(held.artifacts.map(({ kind }) => kind), ['report', 'transcript', 'recording']);
   assert.equal(held.artifacts[0].id, file.id);
   assert.match(reportPrompt, /Revue, démo/);
-  assert.equal(await (await request(`/files/${file.id}/download`, guest)).text(), report);
+  assert.equal(await (await request(`/files/${file.id}/download`, guest)).text(), report
+    + '\n\n---\n\n### Transcription vocale (STT)\n\n**Coût STT estimé de la prise** · Tarif non renseigné'
+    + '\n\n1 envoi transcrit · 60 s d’audio cumulé · hors génération du compte rendu.\n');
 
   const second = (await json<{ meeting: Meeting }>(await request('/agenda', organizer, 'POST', { ...input, title: 'Autre réunion' }), 201)).meeting;
   assert.equal((await start(organizer, second.id)).status, 201);

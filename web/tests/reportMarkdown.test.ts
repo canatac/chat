@@ -33,3 +33,10 @@ test('restaure les lignes d’un rapport indenté ou livré sur une seule ligne 
   assert.equal(reportMarkdown('# Dossier C:\\notes\\nouvelles'), '# Dossier C:\\notes\\nouvelles');
   assert.equal(reportMarkdown('    const name = "Test"'), '    const name = "Test"');
 });
+
+test('le bilan STT reste hors du bloc Markdown du modèle', () => {
+  const footer = '\n\n---\n\n### Transcription vocale (STT)\n\n**Coût STT estimé de la prise** · 0,003 USD\n';
+  assert.equal(reportMarkdown('```markdown\n' + body + '\n```' + footer), body + footer);
+  assert.equal(reportMarkdown(body.replaceAll('\n', '\\n') + footer), body + footer);
+  assert.equal(reportMarkdown(body + footer), body + footer);
+});

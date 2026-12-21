@@ -307,6 +307,28 @@ export interface CallParticipant {
   isBot: boolean;
 }
 
+export interface SttCounters {
+  sent: number;
+  completed: number;
+  running: number;
+  failed: number;
+  bytes: number;
+  seconds: number;
+  missingDuration: number;
+  costLabel: string;
+  costUsd: number | null;
+}
+
+export interface CallStt {
+  configured: boolean;
+  rateUsdPerMinute: number | null;
+  usage: {
+    recordingId: string;
+    total: SttCounters;
+    streams: (SttCounters & { microphone: number; name: string })[];
+  } | null;
+}
+
 export interface CallRecording {
   mode?: 'server' | 'browser';
   microphones?: number[];

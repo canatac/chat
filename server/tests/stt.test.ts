@@ -227,7 +227,10 @@ test('transcribeFile : gros fichier avec ffmpeg -> compression 16k mono puis 6 s
           '-y', '-f', 'lavfi', '-i', 'anoisesrc=r=16000:color=pink:amplitude=0.45:seed=21', '-t', '355', wav,
         ], { stdio: 'ignore' });
         const events: SttProgress[] = [];
-        const r = await transcribeFile(sttCfg(baseUrl, { STT_MAX_FILE_MB: '1', STT_CHUNK_MINUTES: '1' }), wav, 'long.wav', 'audio/wav', (p) => events.push(p));
+        const durations: (number | null | undefined)[] = [];
+        const r = await transcribeFile(sttCfg(baseUrl, { STT_MAX_FILE_MB: '1', STT_CHUNK_MINUTES: '1' }), wav, 'long.wav',
+          'audio/wav', p => events.push(p), 'file', () => result => durations.push(result?.durationSeconds));
+        assert.deepEqual(durations, [60, 60, 60, 60, 60, 55]);
         assert.equal(calls, 6);
         assert.ok(r.text.includes('partie 1'));
         assert.ok(r.text.includes('partie 6'));
@@ -255,9 +258,12 @@ test('STT tolère le texte malgré verbose_json, réessaie un format refusé et 
     try {
       const file = path.join(dir, 'test.m4a');
       fs.writeFileSync(file, 'fixture');
-      const run = () => transcribeFile(sttCfg(url), file, 'test.m4a', 'audio/mp4');
+      const attempts: [number, boolean][] = [];
+      const run = () => transcribeFile(sttCfg(url), file, 'test.m4a', 'audio/mp4', undefined, 'file',
+        bytes => result => attempts.push([bytes, !!result]));
       assert.deepEqual(await run(), { text: 'Décision de fin.', durationSeconds: null });
       await assert.rejects(run, /invalide/);
+      assert.deepEqual(attempts, [[7, false], [7, true], [7, false]]);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

@@ -11,7 +11,14 @@ function withoutCommonIndent(text: string): string {
 }
 
 export function reportMarkdown(source: string): string {
-  let text = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const text = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  // Le serveur ajoute le bilan STT après le texte rendu par le modèle.
+  // Normaliser uniquement ce dernier, même s’il est entouré de balises.
+  const at = text.lastIndexOf('\n\n---\n\n### Transcription vocale (STT)\n\n');
+  return at < 0 ? normalize(text) : normalize(text.slice(0, at)) + text.slice(at);
+}
+
+function normalize(text: string): string {
   // Ne pas modifier les séquences d’échappement d’un extrait de code dans un rapport normal.
   if (!text.trim().includes('\n') && text.includes('\\n')) {
     const expanded = text.replace(/(?:\\r)?\\n/g, '\n');

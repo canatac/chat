@@ -85,6 +85,9 @@ test('seuls les présents pilotent REC, une piste par compte, arrêt au départ 
   const [one, two, outside] = await Promise.all([connect(a), connect(b), connect(other)]);
   const { recordingId: id, call } = await (await start()).json() as any;
   assert.equal(call.recording.mode, 'server');
+  const disabled = await (await request(a, '/calls/1/stt', 'GET')).json() as any;
+  assert.equal(disabled.configured, false);
+  assert.equal(disabled.rateUsdPerMinute, null);
   await join();
   assert.equal((await start()).status, 409);
   assert.equal((await stop(other, id)).status, 403);
@@ -143,21 +146,45 @@ test('STT par micro, reprise de la seule piste en échec, vraie retranscription 
   mock.listen(0, '127.0.0.1');
   await once(mock, 'listening');
   t.after(() => { mock.closeAllConnections(); mock.close(); });
-  const { db, dir, request, connect, a, b, start, join, stop } = await fixture(t,
-    { STT_BASE_URL: 'http://127.0.0.1:' + (mock.address() as AddressInfo).port });
+  const { db, dir, request, connect, a, b, other, start, join, stop } = await fixture(t,
+    { STT_COST_PER_AUDIO_MIN: '0.006', STT_BASE_URL: 'http://127.0.0.1:' + (mock.address() as AddressInfo).port });
+  const stats = async () => {
+    const response = await request(b, '/calls/1/stt', 'GET');
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const data = await response.json() as any;
+    assert.equal(data.configured, true);
+    assert.equal(data.rateUsdPerMinute, 0.006);
+    assert.doesNotMatch(JSON.stringify(data), /pipeline|127\.0\.0\.1|\.wav|Pas moi/);
+    return data.usage;
+  };
+  assert.equal((await request(other, '/calls/1/stt', 'GET')).status, 403);
   await join();
   const [one, two] = await Promise.all([connect(a), connect(b)]);
   const { recordingId: id } = await (await start()).json() as any;
+  assert.equal((await stats()).total.sent, 0);
   one.send(packet(id, 111)); two.send(packet(id, 222));
   await sleep(80);
   await stop(b, id);
   const store = db.recordingSegments;
   await until(() => store.status(id).failed === 1 && db.fileNotices.list(a)[0]?.state === 'failed');
+  const partial = await stats();
+  assert.equal(partial.recordingId, id);
+  assert.equal(partial.total.failed, 1);
+  assert.equal(partial.total.completed, 1);
+  assert.equal(partial.total.costLabel, '0,00002 USD');
   assert.equal(db.callFiles(1).length, 1);
   const file = db.callFiles(1)[0];
   const retry = (force = false) => request(b, '/files/' + file.id + '/transcribe', 'POST', { force });
   assert.equal((await retry()).status, 201);
   assert.deepEqual(values, [111, 222, 222]);
+  const after = await stats();
+  assert.deepEqual(after.streams.map((s: any) => [s.name, s.sent, s.completed, s.failed]),
+    [['Anne', 1, 1, 0], ['Hugo', 2, 1, 1]]);
+  assert.equal(after.total.seconds, 0.4);
+  assert.equal(after.total.bytes, 3 * (6400 + 44));
+  assert.equal(after.total.costLabel, '0,00004 USD');
+  assert.match(db.sttUsage.report(id), /0,00004 USD[\s\S]*exclues du calcul \(1\)/);
   const transcript = db.transcriptFor(file)!;
   const text = fs.readFileSync(path.join(dir, 'uploads', transcript.path), 'utf8');
   assert.equal(text, '[Micro · Anne] Qui prend le pipeline ?\n[Micro · Hugo] Pas moi.');
@@ -165,8 +192,12 @@ test('STT par micro, reprise de la seule piste en échec, vraie retranscription 
   assert.equal(store.livePassages(1, [])[0].author, null);
   assert.equal((await retry(true)).status, 201);
   assert.deepEqual(values, [111, 222, 222, 111, 222]);
+  assert.equal((await stats()).total.costLabel, '0,00008 USD');
   assert.equal((await request(b, '/files/' + transcript.id, 'DELETE')).status, 200);
   assert.ok(store.tracks(id, 0).every(row => row.transcript === null));
+  assert.equal((await stats()).total.sent, 5);
+  assert.equal((await request(a, '/files/' + file.id, 'DELETE')).status, 200);
+  assert.equal((await stats()).total.sent, 0);
 });
 
 test('le redémarrage reprend une prise serveur et signale la coupure sans publier deux fois', media, async t => {

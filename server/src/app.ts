@@ -1399,6 +1399,9 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     const fileId = db.getRecording(recording.id)?.file_id;
     if (fileId) processor.updateSegments(fileId, status.transcribed);
     if (activeCall?.recording?.id === recording.id) trackTask(callAssistant.consider(recording.call_id));
+  }, callId => {
+    if (activeCall?.row.id !== callId) return;
+    for (const id of activeCall.participants) notifyUser(id, { type: 'callSttChanged', callId });
   });
 
   const fileNoticeChanged = (userId: number) => notifyUser(userId, { type: 'fileNotificationsChanged' });
@@ -1553,6 +1556,12 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     }
     next();
   };
+
+  // L'écran d'appel peut suivre REC sans télécharger la transcription.
+  app.get('/api/calls/:id/stt', liveMember, (req, res) => {
+    const usage = activeCall?.recording ? db.sttUsage.read(activeCall.recording.id) : db.sttUsage.latest(Number(req.params.id));
+    res.json({ configured: sttConfigured(config), rateUsdPerMinute: config.STT_COST_PER_AUDIO_MIN ?? null, usage: usage ?? null });
+  });
 
   app.get('/api/calls/:id/live', liveMember, (req, res) => {
     const id = Number(req.params.id);
@@ -1791,6 +1800,8 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       'recording',
     );
     if (recordingId) db.setRecordingFile(recordingId, fileRow.id);
+    // Certains anciens clients déposent directement le mix sans identifiant REC.
+    else db.insertRecording({ id: randomUUID(), callId: call.id, userId, fileId: fileRow.id });
     logDocEvent(req.user?.id ?? -1, { fileId: fileRow.id, folderId: fileRow.folder_id ?? null, action: 'file_created', detail: `enregistrement d'appel « ${displayName} » déposé` });
     docsChanged();
     const message = serializeRoomMessage(db, messageRow);

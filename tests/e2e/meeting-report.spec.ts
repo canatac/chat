@@ -347,6 +347,12 @@ test('un CR daté dans le salon réutilise la bonne STT et reste lisible par les
   transcript(later.id, 'autre-reunion');
   db.endCall(later.id);
   const latest = transcript(call.id, 'pipeline-valide', audio.id);
+  db.insertRecording({ id: 'take-1', callId: call.id, userId: user.id, fileId: audio.id });
+  db.sttUsage.observe('take-1', user.id, 0.0032, () => {})(320044)({ durationSeconds: 10 });
+  const footer = db.sttUsage.report('take-1');
+  // Une prise plus récente ne doit pas changer le coût du TXT sélectionné.
+  db.insertRecording({ id: 'take-2', callId: call.id, userId: user.id, fileId: null });
+  db.sttUsage.observe('take-2', user.id, 0.0032, () => {})(3200044)({ durationSeconds: 100 });
   db.close();
   const sql = new DatabaseSync(path.join(root, 'chat.db'));
   const update = sql.prepare('UPDATE calls SET started_at = ?, ended_at = ? WHERE id = ?');
@@ -401,6 +407,7 @@ test('un CR daté dans le salon réutilise la bonne STT et reste lisible par les
       await expect(container.getByRole('listitem').filter({ hasText: 'Accepter la livraison' })).toBeVisible();
       await expect(container.getByRole('cell', { name: 'Tester' })).toBeVisible();
       await expect(container.getByText(lastLine, { exact: true })).toBeVisible();
+      await expect(container.getByText(/0,000533 USD/)).toBeVisible();
       await expect(container.locator('pre')).toHaveCount(0);
     };
     const chat = page.getByRole('log', { name: 'Messages', exact: true });
@@ -413,7 +420,9 @@ test('un CR daté dans le salon réutilise la bonne STT et reste lisible par les
     expect(prompts[0]).not.toMatch(/version-obsolete|autre-reunion/);
     const history = await (await page.request.get(base + '/api/messages', { headers: auth })).json();
     const bot = history.messages.at(-1);
-    expect(bot.content).toBe(report);
+    expect(bot.content).toBe(report + footer);
+    expect(prompts[0]).not.toContain('Coût STT');
+    await expect(observer.getByText(/0,000533 USD/)).toHaveCount(0);
     expect(bot.files[0]).toMatchObject({ artifact: 'report', callId: call.id, sourceFileId: latest.id });
     await page.reload();
     await checkReport(chat);
@@ -432,7 +441,8 @@ test('un CR daté dans le salon réutilise la bonne STT et reste lisible par les
     expect(text).toBe(chatText);
     expect(text).toContain('*Revue du projet*\n\n*Décisions*\n\n- Accepter la livraison');
     expect(text).toContain('*Action* : Tester\n*Responsable* : Anne');
-    expect(text.endsWith(lastLine)).toBe(true);
+    expect(text).toContain(lastLine);
+    expect(text).toContain('0,000533 USD');
     expect(text).not.toMatch(/```|##|\*\*Décisions\*\*/);
     expect(text.length).toBeGreaterThan(4000);
     await expect(preview.getByRole('link', { name: 'Ouvrir WhatsApp Web' })).toHaveAttribute('href', 'https://web.whatsapp.com/');
