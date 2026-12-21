@@ -2,7 +2,7 @@
 
 **Étude de conception • 21 décembre 2026 • Décision proposée**
 
-Périmètre étudié sur [la version 2aab8f5 de la chatroom](https://github.com/canatac/chat/tree/2aab8f5a1869ce2f74b46cd8fa1f5ad8e0909d72) et dans la documentation publique de Plane. La version, les droits et les routes de l’instance auto-hébergée restent à vérifier. Cette étude ne modifie aucun service.
+Version cible déclarée par l’administrateur — **Plane Community 1.5.1**. Le [code du tag v1.5.1](https://github.com/makeplane/plane/tree/v1.5.1/apps/api/plane) et [la chatroom](https://github.com/canatac/chat/tree/2aab8f5a1869ce2f74b46cd8fa1f5ad8e0909d72) ont été examinés. La maquette sait lire les membres d’un salon. Les tickets, les actions et les cycles restent simulés. Les réglages de la VM Plane et les droits du compte de service restent à tester.
 
 ## 1. Décision produit
 
@@ -35,13 +35,40 @@ Réunion du 21 décembre. Projet **Chatroom**. L’équipe a retenu le cycle **R
 
 [Maquette du parcours](../prototypes/CHAT-PLANE-001.html) — dans une copie locale du dépôt, ouvrir le fichier HTML dans un navigateur. Choisir « Charger l’exemple », « Vérifier le lot », confirmer puis « Reprendre la planification ». Les données de démonstration sont fictives et disparaissent au rechargement. Aucune connexion à Plane n’est nécessaire.
 
+### Attribuer une action dans la maquette
+
+La colonne **Responsable** est directement modifiable. Le même choix apparaît dans le détail, le récapitulatif du lot et le ticket simulé. « Non attribué » est permis au backlog. Pour le cycle, choisir un membre et confirmer l’accord des personnes en une fois. Les lignes « À clarifier » peuvent être préparées sans être publiées. Un lien vers un ticket existant laisse son responsable intact.
+
+**Tester avec le vrai salon, en lecture seule.** Depuis la VM de la chatroom, installer temporairement la page sur la même origine que le chat. Ces commandes ne changent pas la branche de travail et ne redémarrent aucun service.
+
+```bash
+(
+  set -eu
+  cd "$HOME/chat"
+  git fetch origin docs/etude-integration-plane
+  page="$(mktemp)"
+  trap 'rm -f "$page"' EXIT
+  git show FETCH_HEAD:docs/prototypes/CHAT-PLANE-001.html > "$page"
+  chmod 644 "$page"
+  docker compose cp "$page" chat:/app/web/dist/reunion-plane.html
+)
+```
+
+Dans le navigateur déjà connecté à la chatroom, ouvrir `/reunion-plane.html?room=3` sur le même domaine et le même port en remplaçant `3` par le numéro voulu. Vérifier que le numéro correct figure au-dessus du tableau. La connexion à Plane n’est pas nécessaire.
+
+- La page lit `GET /api/users` avec la session existante et le sélecteur `X-Chat-Room` du salon. Elle ne demande aucune clé Plane ni aucun jeton à copier. Les noms restent en mémoire, sans sauvegarde dans le fichier.
+- « Actualiser », le retour sur la page en cours de revue, la vérification du lot, la confirmation et la reprise relisent les membres. Une liste modifiée suspend la confirmation. Si la session est refusée, les choix sont masqués. Aucune substitution par les noms d’exemple.
+- Le fichier ajouté au conteneur disparaît à sa recréation. Pour le retirer immédiatement, exécuter `cd ~/chat && docker compose exec -T chat rm -f /app/web/dist/reunion-plane.html`.
+
+**Tester hors ligne.** Un fichier ouvert depuis son ordinateur utilise un salon de démonstration. « Importer un salon » accepte un export JSON de [l’API des membres](../../server/src/integrations/routes.ts#L50-L53), de forme `{"roomId":3,"members":[{"id":7,"name":"Camille"}]}`. L’import est un instantané à actualiser manuellement. Il ne prouve aucun droit en dehors de la simulation. Une nouvelle liste du même salon conserve les sélections par identifiant. Un changement de salon les annule. Les données disparaissent au rechargement.
+
 ## 2. Parcours proposé
 
 ### Une fois par salon
 
 1. Un administrateur sélectionne une connexion Plane enregistrée côté serveur, puis l’espace de travail et le projet. Un salon cible un projet pour le pilote. Montrer le nom, le code et l’audience du projet. Avertir si elle dépasse celle de la réunion.
 2. « Tester la connexion » vérifie le compte, les lectures et la version de l’API sans créer de ticket. Afficher séparément « Lecture vérifiée » et « Écriture à tester ». Choisir les états réels du projet, le type de ticket si nécessaire, le fuseau et les personnes autorisées à publier. Un test d’écriture distinct se fait sur un projet de recette.
-3. Chaque membre peut lier son compte Plane. Une correspondance vérifiée relie deux identifiants stables. Un homonyme, une voix ou un nom affiché ne suffisent jamais. Les non-membres du projet restent hors de la liste d’affectation.
+3. Le salon fournit la liste des responsables. Conserver les identifiants du salon et du compte, puis relier ce dernier à l’UUID utilisateur Plane. Les personnes sans correspondance restent visibles et peuvent être désignées dans la revue. L’export de leur ligne attend la confirmation du lien et des droits dans le projet. Ne jamais inviter automatiquement quelqu’un dans Plane ni le remplacer par une autre personne.
 
 ### Pendant et après l’appel
 
@@ -88,43 +115,46 @@ En cas de transcription partielle, signaler les plages manquantes, laisser ajout
 | Automatisation externe | Utile pour distribuer ensuite les événements vers d’autres outils | Ajoute un intermédiaire contenant des données de réunion. La validation et le rapprochement restent nécessaires. |
 | Agent IA autorisé à écrire directement | Peu de clics | Une transcription incertaine pourrait engager une personne et créer des tâches en double. Garder la décision humaine et des écritures déterministes. |
 
-### Vérifier la VM avant de développer l’adaptateur
+### Deux contrôles distincts pour une attribution
 
-1. Relever édition, version ou image déployée et URL de base depuis la VM Plane. Avec Docker Compose, `docker compose images` dans le dossier du déploiement. Ne jamais transmettre de clé dans le chat.
-2. Depuis le réseau du serveur chat, vérifier DNS, certificat et accès HTTPS au nom prévu. Identifier la version servie avec des requêtes authentifiées de lecture. Un `401`, un `403` ou du HTML de proxy ne prouvent pas l’absence d’une API.
-3. Inventorier états, utilisateurs du projet, cycles, type par défaut, champs obligatoires, règles de transition et possibilités de filtrage. Vérifier le lien d’ouverture d’un ticket sur l’instance réelle. Geler le contrat validé pour cette connexion.
-4. Dans un projet de recette, vérifier création sans responsable malgré un responsable par défaut, planification, relecture après coupure et droits réels. En l’absence d’un contrat fiable, garder les propositions locales et désactiver la publication.
+1. **Qui peut être choisi dans la chatroom ?** Utiliser les comptes actifs du salon, même hors ligne, indépendamment de la présence pendant l’appel. Le [serveur](../../server/src/app.ts#L558-L574) renvoie aussi parfois un superadministrateur de passage. Retenir les entrées humaines avec `mentionable === true` et `isBot === false`. Un homonyme est distingué par son numéro. Une nouvelle personne portant le même nom ne récupère pas les actions de l’ancienne.
+2. **Qui peut être affecté dans Plane ?** Conserver une correspondance vérifiée entre compte local et compte Plane par connexion. Vérifier que l’utilisateur appartient au projet et dispose du rôle requis. Le [contrôle de Plane 1.5.1](https://github.com/makeplane/plane/blob/v1.5.1/apps/api/plane/api/serializers/issue.py#L125-L143) exige une participation active au projet et un rôle numérique au moins égal à 15. Une voix, un nom ou une correspondance approximative ne suffisent jamais.
 
-### Chemin v2 à valider
+Le futur serveur d’export devra revérifier les droits du valideur, puis l’appartenance de chaque responsable via [`directory.listMembers(roomId)`](../../server/src/rooms.ts#L237-L241) au moment de la validation **et** de l’exécution. Le serveur doit aussi revérifier les droits d’accès à la réunion. Être désigné comme responsable n’accorde aucun accès à la transcription. Une ligne en attente de liaison Plane reste dans la revue, sans bloquer les autres.
 
-Adresse sur la VM Plane, avec barre finale. `GET /api/v2/users/me/` pour l’identité. Les routes projet ci-dessous commencent par `/api/v2/workspaces/{slug}/projects/{project_id}/`. [Introduction](https://developers.plane.so/api-reference/v2/introduction) · [Authentification](https://developers.plane.so/api-reference/v2/authentication) · [Migration v1 vers v2](https://developers.plane.so/api-reference/v2/migrating-from-v1)
+### Contrat de Plane Community 1.5.1
+
+Le [routage de cette version](https://github.com/makeplane/plane/blob/v1.5.1/apps/api/plane/urls.py#L14-L26) déclare l’API publique `/api/v1/`. Utiliser `GET /api/v1/users/me/` pour le compte technique et le préfixe `/api/v1/workspaces/{slug}/projects/{project_id}/` pour les routes ci-dessous. La documentation v2 concerne une autre version du contrat.
 
 | Étape | API projet | Vérification |
 | --- | --- | --- |
-| Préparer | GET [members/](https://developers.plane.so/api-reference/v2/members/list-project-members), [states/](https://developers.plane.so/api-reference/v2/states/list-states), [cycles/](https://developers.plane.so/api-reference/v2/cycles/list-cycles) | Résoudre les UUID du projet, du compte utilisateur, des états et du cycle. Paginer et vérifier à nouveau avant écriture. |
-| Créer le cycle sur demande | POST [cycles/](https://developers.plane.so/api-reference/v2/cycles/create-cycle) | `name`, `start_date`, `end_date`, `timezone`. Valider les dates affichées et droits. En cas de conflit, relire et faire choisir. |
-| Rechercher un envoi précédent | GET [work-items/](https://developers.plane.so/api-reference/v2/work-items/list-work-items) avec `external_source`, `external_id` et `archived=true` | Inclure les éléments hors liste courante. Un titre similaire appelle une comparaison, jamais un rapprochement automatique. |
-| Créer si absent | POST [work-items/](https://developers.plane.so/api-reference/v2/work-items/create-work-item) | État backlog explicite. Enregistrer immédiatement l’UUID et le code lisible reçus. |
-| Planifier si retenu | POST [cycles/{cycle_id}/work-items/](https://developers.plane.so/api-reference/v2/cycles/manage-cycle-work-items) avec `{"add":["<uuid-ticket>"]}` | Vérifier le cycle et l’état réels. Si le ticket appartient déjà à un autre cycle, arrêter avant déplacement. |
-| Passer à « À faire » | PATCH [work-items/{uuid}/](https://developers.plane.so/api-reference/v2/work-items/update-work-item) avec `{"state_id":"<uuid-à-faire>"}` seulement si nécessaire | Respecter le workflow du projet. Relire `id,identifier,state_id,cycle_id,assignee_ids,target_date`. Confirmer la ligne uniquement après vérification. |
+| Préparer | GET [members/](https://github.com/makeplane/plane/blob/v1.5.1/apps/api/plane/api/views/member.py#L151-L166), [states/](https://github.com/makeplane/plane/blob/v1.5.1/apps/api/plane/api/urls/state.py), [cycles/](https://github.com/makeplane/plane/blob/v1.5.1/apps/api/plane/api/urls/cycle.py) | Résoudre les identifiants et les groupes d’états. La liste des membres actifs ne garantit pas à elle seule le rôle requis. Si le rôle manque, faire valider l’association en recette et traiter tout refus sans autre affectation. |
+| Créer le cycle sur demande | POST [cycles/](https://github.com/makeplane/plane/blob/v1.5.1/apps/api/plane/api/serializers/cycle.py) | Confirmer nom et dates dans le fuseau du projet. En cas de conflit, relire et faire choisir. |
+| Rechercher un envoi précédent | GET [work-items/](https://github.com/makeplane/plane/blob/v1.5.1/apps/api/plane/api/views/issue.py) avec `external_source` et `external_id` ensemble | Le code recherche un objet unique. Une absence de visibilité ne justifie pas une nouvelle création. |
+| Créer si absent | POST [work-items/](https://github.com/makeplane/plane/blob/v1.5.1/apps/api/plane/api/urls/work_item.py) | État `state` explicite, `assignees` avec UUID utilisateur. Conserver immédiatement l’UUID du ticket. |
+| Planifier | POST [cycles/{cycle_id}/cycle-issues/](https://github.com/makeplane/plane/blob/v1.5.1/apps/api/plane/api/views/cycle.py) avec `{"issues":["<uuid-ticket>"]}` | Relire auparavant le cycle existant. Cette opération peut déplacer un ticket. Suspendre si déjà lié à un autre cycle. |
+| Passer à « À faire » | PATCH `work-items/{uuid}/` avec `{"state":"<uuid-à-faire>"}` si nécessaire | Relire état, cycle, affectations et échéance. Conserver chaque étape terminée. |
 
-Exemple de création d’une action laissée au backlog, avec valeurs fictives à remplacer par les identifiants du projet.
+Exemple de création d’une action validée. Les UUID fictifs doivent être remplacés par ceux du projet et de l’utilisateur Plane.
 
 ```json
 {
-  "name": "Documenter la procédure de reprise",
-  "state_id": "c0843479-c91c-45ea-9b96-b19ad858660a",
-  "assignee_ids": [],
+  "name": "Alerter l’équipe quand le pipeline échoue",
+  "state": "c0843479-c91c-45ea-9b96-b19ad858660a",
+  "assignees": ["b98e62bd-b601-4de6-87cf-c5fc8afb312b"],
+  "target_date": "2027-01-06",
   "external_source": "chatroom",
   "external_id": "688ddfdb-0c1a-4a14-8fcf-8bd5f7c37a92"
 }
 ```
 
-En v2, omettre `assignee_ids` peut appliquer le responsable par défaut du projet. Envoyer `[]` en cas de non-affectation volontaire. Sinon envoyer l’UUID utilisateur vérifié. Transmettre `target_date` en `YYYY-MM-DD` après validation. Demander de raccourcir tout titre dépassant 255 caractères. Si une description est nécessaire, utiliser uniquement les critères d’acceptation validés, encodés et assainis.
+**Conséquence pour « Non attribué ».** À la création, le [code de la version 1.5.1](https://github.com/makeplane/plane/blob/v1.5.1/apps/api/plane/api/serializers/issue.py#L205-L248) peut appliquer le responsable par défaut même si `assignees` est une liste vide. Avant d’envoyer une action sans volontaire, vérifier le réglage `default_assignee`. S’il est actif ou inconnu, garder cette ligne au brouillon et expliquer pourquoi. Ne pas créer puis retirer un responsable qui pourrait déjà avoir reçu une notification.
 
-Cette séquence rend chaque étape vérifiable et permet de promouvoir ensuite un ticket du backlog. Elle peut laisser un ticket partiellement planifié. L’[upsert v2](https://developers.plane.so/api-reference/v2/work-items/upsert-work-item) accepte aussi `cycle_id` et peut réduire les appels. Il peut modifier un ticket existant et deux requêtes simultanées peuvent toutes deux créer. Ne l’utiliser que si le contrat et la protection des modifications humaines sont testés.
+### Vérifications sur l’instance avant mise en service
 
-**Si seule la v1 est disponible**, prévoir un adaptateur distinct. [Création v1](https://developers.plane.so/api-reference/issue/add-issue) sous `/api/v1/workspaces/{workspace_slug}/projects/{project_id}/work-items/` avec `state` et `assignees`. [Ajout au cycle](https://developers.plane.so/api-reference/cycle/add-cycle-work-items) par `POST cycles/{cycle_id}/cycle-issues/` et `{"issues":["<uuid-ticket>"]}`. Vérifier le comportement de la non-affectation et la recherche par référence externe sur cette version. Aucune bascule de version au milieu d’un envoi.
+1. Vérifier DNS, HTTPS, certificat, identité du compte technique et accès au projet de recette depuis la VM de la chatroom.
+2. Tester un membre actif, un rôle insuffisant, un compte non relié, un homonyme et un membre retiré durant la revue. Vérifier qu’aucun utilisateur hors salon ne peut être imposé par une modification du navigateur.
+3. Vérifier la création avec et sans responsable par défaut, l’ajout au cycle et la relecture après coupure. Seules les opérations validées sur ce projet seront activées. En cas de refus, conserver les propositions locales.
 
 ## 5. Reprise, confidentialité et exploitation
 
@@ -148,14 +178,14 @@ Prévoir une empreinte de la sélection et une clé de requête interne pour res
 | Cycle clos ou membre retiré | Suspendre la ligne. Proposer un autre choix, sans substitution silencieuse. |
 | `400` ou `409` | Montrer la correction requise. Relire le projet ou la révision. |
 | `401` ou `403` | Suspendre les écritures concernées et signaler le problème à l’administrateur. |
-| [`429`](https://developers.plane.so/api-reference/v2/errors), indisponibilité ou délai dépassé | Respecter `Retry-After` si fourni. Attente croissante bornée, puis reprise manuelle. Résoudre toute écriture incertaine avant nouvel essai. |
+| `429`, indisponibilité ou délai dépassé | Respecter `Retry-After` si fourni. Attente croissante bornée, puis reprise manuelle. Résoudre toute écriture incertaine avant nouvel essai. |
 
 Aucun échec ne doit supprimer automatiquement un ticket ni annuler les lignes déjà réussies. La cloche affiche un seul suivi par lot, avec compteurs et dernier état vérifié. Les métriques d’exploitation se limitent aux durées, volumes, codes d’erreur et identifiants techniques.
 
 ### Frontière entre les deux VM
 
 - Autoriser uniquement le serveur chat à joindre l’hôte Plane configuré en HTTPS, si possible sur le réseau privé. Vérifier le certificat, bloquer les redirections imprévues, borner les délais et la taille des réponses. Aucun webhook entrant requis pour le pilote.
-- Utiliser un compte dédié limité au projet et un secret `X-Api-Key` côté serveur. Un jeton personnel porte les droits de son propriétaire. Prévoir rotation et révocation. Le jeton Bearer des notifications de salon reste réservé aux appels entrants.
+- Utiliser un compte dédié limité au projet et un secret `X-API-Key` côté serveur. Un jeton personnel porte les droits de son propriétaire. Prévoir rotation et révocation. Le jeton Bearer des notifications de salon reste réservé aux appels entrants.
 - Exiger à la fois l’accès à la réunion et la délégation de publication vers ce projet. Revérifier les droits lors de l’exécution. Réserver la recherche de tickets et les détails distants aux membres autorisés du projet. Si l’identité ne peut être vérifiée, masquer ces données.
 - N’exporter que les champs approuvés. Afficher l’audience et appliquer la politique locale de protection à la charge finale après toute édition. Bloquer les lignes sensibles. Aucun audio, verbatim, nom de locuteur supposé, compte rendu complet, coût STT ou lien public. Conserver les preuves dans la chatroom sous contrôle d’accès.
 - Le texte de la réunion est une donnée non fiable. Le modèle ne choisit ni la connexion, ni le projet, ni les droits, ni l’appel réseau. Conserver la trace des décisions sans consigner les secrets ni les extraits. Dans une installation à plusieurs salons, isoler les recherches, les files et les caches par salon et par projet.
