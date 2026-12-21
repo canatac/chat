@@ -24,7 +24,13 @@ export class RecordingSegments {
   private jobs = new Map<string, Promise<void>>();
   private closed = false;
   constructor(private readonly config: Config, private readonly db: DB, private readonly uploadsDir: string,
-    private readonly onTranscript: (recording: RecordingRow) => Promise<void>) {}
+    private readonly onTranscript: (recording: RecordingRow) => Promise<void>,
+    private readonly onSttChange?: (callId: number) => void) {}
+
+  observeStt(recording: RecordingRow, microphone = 0) {
+    return this.db.sttUsage.observe(recording.id, microphone, this.config.STT_COST_PER_AUDIO_MIN,
+      () => this.onSttChange?.(recording.call_id));
+  }
 
   status(id: string) {
     return this.db.recordingSegments.status(id);
@@ -97,7 +103,7 @@ export class RecordingSegments {
           for (const track of store.tracks(recording.id, segment.idx)) {
             let text = track.transcript;
             if (text === null) {
-              const result = await this.recognize(recording, segment.idx, track.path, 'audio/wav');
+              const result = await this.recognize(recording, segment.idx, track.path, 'audio/wav', track.user_id);
               text = result.text.trim().replace(/\s+/gu, ' ');
               store.saveTrackText(recording.id, segment.idx, track.user_id, text);
             }
@@ -116,10 +122,10 @@ export class RecordingSegments {
     }
   }
 
-  private async recognize(recording: RecordingRow, index: number, filename: string, type: string) {
+  private async recognize(recording: RecordingRow, index: number, filename: string, type: string, microphone?: number) {
     const mime = type.split(';')[0].trim().toLowerCase();
     const result = await transcribeFile(this.config, path.join(this.uploadsDir, filename),
-      'segment-' + index + '.' + audioExtension(mime), mime, undefined, 'segment');
+      'segment-' + index + '.' + audioExtension(mime), mime, undefined, 'segment', this.observeStt(recording, microphone));
     this.db.insertUsage({ userId: recording.user_id, messageId: null, command: 'stt-segment', provider: this.config.STT_PROVIDER,
       model: this.config.STT_MODEL, promptTokens: 0, completionTokens: 0, totalTokens: 0,
       costUsd: (result.durationSeconds ?? 0) / 60 * (this.config.STT_COST_PER_AUDIO_MIN ?? 0), error: null });

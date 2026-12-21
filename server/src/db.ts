@@ -7,6 +7,7 @@ import { SecurityStore } from './security/security-store.js';
 import type { Mention, MentionKind } from './mentions.js';
 import type { DocumentIssue } from './documents/issues.js';
 import { isAudioMime } from './llm/stt.js';
+import { SttUsage } from './recordings/stt-usage.js';
 import { RecordingStore } from './recordings/store.js';
 import { FileNoticeStore } from './file-notices.js';
 import { MiniAppStore } from './miniapps/store.js';
@@ -163,6 +164,7 @@ export class DB {
   readonly receipts: MessageReceipts;
   readonly security: SecurityStore;
   readonly recordingSegments: RecordingStore;
+  readonly sttUsage: SttUsage;
   readonly fileNotices: FileNoticeStore;
   readonly miniApps: MiniAppStore;
 
@@ -326,6 +328,7 @@ export class DB {
     this.receipts = new MessageReceipts(this.db);
     this.security = new SecurityStore(this.db);
     this.recordingSegments = new RecordingStore(this.db);
+    this.sttUsage = new SttUsage(this.db);
     this.fileNotices = new FileNoticeStore(this.db);
     this.miniApps = new MiniAppStore(this.db);
   }
@@ -881,6 +884,9 @@ export class DB {
       if (recordingId) this.recordingSegments.forgetText(recordingId);
     }
     this.db.prepare('DELETE FROM doc_chunks WHERE file_id = ?').run(id);
+    if (file?.meeting_artifact === 'recording') {
+      this.db.prepare('DELETE FROM recording_stt WHERE recording_id IN (SELECT id FROM recordings WHERE file_id=?)').run(id);
+    }
     this.recordingSegments.removeFile(id);
     this.db.prepare('UPDATE recordings SET file_id = NULL WHERE file_id = ?').run(id);
     this.db.prepare('DELETE FROM files WHERE id = ?').run(id);

@@ -74,6 +74,10 @@ export interface TranscriptionResult {
   durationSeconds: number | null;
 }
 
+// Appelé juste avant chaque POST, y compris le repli JSON. La fin sans
+// résultat indique un échec. Aucun texte, secret ou nom de fichier ne transite.
+export type SttObserver = (bytes: number) => (accepted: { durationSeconds: number | null } | undefined) => void;
+
 export interface SttProgress {
   phase: 'start' | 'prepare' | 'processing' | 'segment' | 'done';
   sizeMb?: number;
@@ -117,12 +121,14 @@ async function transcribeOneFile(
   filePath: string,
   filename: string,
   mime: string,
-  prompt: string | null,
+  options: { measured: number | null; part?: number; prompt?: string | null; observe?: SttObserver },
 ): Promise<TranscriptionResult> {
+  const { measured, part, prompt, observe } = options;
   const withDuration = cfg.STT_COST_PER_AUDIO_MIN !== undefined;
   const req = buildTranscriptionRequest(stt, filename, mime, withDuration);
   const fd = new FormData();
-  if (fs.statSync(filePath).size > 64 * 1048576) throw new Error('Un segment STT ne doit pas dépasser 64 Mio.');
+  const bytes = fs.statSync(filePath).size;
+  if (bytes > 64 * 1048576) throw new Error('Un segment STT ne doit pas dépasser 64 Mio.');
   fd.append('file', await fs.openAsBlob(filePath, { type: mime || 'application/octet-stream' }), filename);
   fd.append('model', req.model);
   fd.append('response_format', req.responseFormat);
@@ -130,20 +136,37 @@ async function transcribeOneFile(
   if (prompt) fd.append('prompt', prompt); // amorçage : derniers mots du segment précédent (évite les répétitions en jonction)
   // Timeout dimensionné à la taille du fichier (gros médias, ex. 1 h d'émission ~ 80 Mo) :
   // 5 min de base + ~6 s par Mo, minimum 5 min.
-  const sizeMb = fs.statSync(filePath).size / 1048576;
+  const sizeMb = bytes / 1048576;
   const timeoutMs = Math.max(300_000, 300_000 + Math.round(sizeMb) * 6_000);
-  const send = () => fetch(req.url, {
-    method: 'POST', headers: req.headers, body: fd, signal: AbortSignal.timeout(timeoutMs),
-  });
-  let res = await send();
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    if ((res.status === 400 || res.status === 422) && /response_format|verbose_json/i.test(detail)) {
-      fd.set('response_format', 'json');
-      res = await send();
-    } else throw new Error('Erreur STT (HTTP ' + res.status + ') : ' + detail.slice(0, 300));
+  for (let attempt = 0; ; attempt++) {
+    const finish = observe?.(bytes);
+    let accepted: { durationSeconds: number | null } | undefined;
+    try {
+      const res = await fetch(req.url, {
+        method: 'POST', headers: req.headers, body: fd, signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) {
+        const detail = await res.text().catch(() => '');
+        if (!attempt && (res.status === 400 || res.status === 422) && /response_format|verbose_json/i.test(detail)) {
+          fd.set('response_format', 'json');
+          continue;
+        }
+        throw new Error('Erreur STT (HTTP ' + res.status + ') : ' + detail.slice(0, 300));
+      }
+      const result = await readTranscription(res);
+      checkCoverage(result, measured, part ?? 1);
+      // Pour les découpes, même base que le tableau de bord (PCM exact).
+      // En envoi direct, privilégier la durée du prestataire puis ffprobe.
+      result.durationSeconds = part === undefined ? result.durationSeconds || measured : measured;
+      accepted = { durationSeconds: result.durationSeconds };
+      return result;
+    } finally {
+      finish?.(accepted);
+    }
   }
-  if (!res.ok) throw new Error('Erreur STT (HTTP ' + res.status + ')');
+}
+
+async function readTranscription(res: Response): Promise<TranscriptionResult> {
   const body = (await res.text()).trim();
   const type = res.headers.get('content-type') ?? '';
   if (!body || /text\/html/i.test(type) || /^<(?:!doctype|html)/i.test(body)) throw new Error('Réponse STT invalide ou vide.');
@@ -166,10 +189,11 @@ function checkCoverage(result: TranscriptionResult, seconds: number | null, part
 export async function transcribeFile(
   cfg: Config, filePath: string, filename: string, mime: string, onProgress?: SttProgressCb,
   mode: 'file' | 'segment' = 'file',
+  observe?: SttObserver,
 ): Promise<TranscriptionResult> {
   const limit = Math.max(cfg.RECORDING_MAX_MB, cfg.MAX_LINK_FETCH_MB, cfg.MAX_UPLOAD_MB) * 1048576;
   if (fs.statSync(filePath).size > limit) throw new Error('Média au-delà du plafond configuré.');
-  const task = () => transcribeFileBounded(cfg, filePath, filename, mime, onProgress, mode);
+  const task = () => transcribeFileBounded(cfg, filePath, filename, mime, onProgress, mode, observe);
   return cfg.mediaTasks ? cfg.mediaTasks.run(task) : task();
 }
 
@@ -180,6 +204,7 @@ async function transcribeFileBounded(
   mime: string,
   onProgress: SttProgressCb | undefined,
   mode: 'file' | 'segment',
+  observe?: SttObserver,
 ): Promise<TranscriptionResult> {
   const stt = toSttConfig(cfg);
   const sizeBytes = fs.statSync(filePath).size;
@@ -196,9 +221,7 @@ async function transcribeFileBounded(
   // et les messages vocaux courts conservent leur envoi direct, sans réencodage.
   if (sizeBytes <= maxBytes && (duration === undefined || (duration !== null && duration <= chunkSec + 1))) {
     onProgress?.({ phase: 'start', sizeMb: sizeBytes / 1048576, totalSegments: 1, totalSeconds: duration });
-    const r = await transcribeOneFile(cfg, stt, filePath, filename, mime, null);
-    checkCoverage(r, duration ?? null, 1);
-    r.durationSeconds ??= duration ?? null;
+    const r = await transcribeOneFile(cfg, stt, filePath, filename, mime, { measured: duration ?? null, observe });
     onProgress?.({ phase: 'done', durationSeconds: r.durationSeconds });
     return r;
   }
@@ -218,9 +241,9 @@ async function transcribeFileBounded(
     for await (const pcm of audioChunks(filePath, chunkSec)) {
       const n = parts.length + 1;
       await encodeChunk(pcm, seg, maxBytes);
-      const result = await transcribeOneFile(cfg, stt, seg, 'segment-' + n + '.webm', 'audio/webm', prompt);
       const length = pcm.length / bytesPerSecond;
-      checkCoverage(result, length, n);
+      const result = await transcribeOneFile(cfg, stt, seg, 'segment-' + n + '.webm', 'audio/webm',
+        { part: n, prompt, measured: length, observe });
       seconds += length;
       hasSpeech ||= Boolean(result.text);
       parts.push(result.text || '[Partie ' + n + ' sans parole reconnue]');

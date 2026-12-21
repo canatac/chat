@@ -51,7 +51,7 @@ test('STT par prise, échecs multiples, reprise ciblée et CR depuis l’audio e
   await new Promise<void>((done) => provider.listen(0, '127.0.0.1', done));
   const providerUrl = 'http://127.0.0.1:' + (provider.address() as AddressInfo).port;
   const ctx = createServer(loadConfig({ JWT_SECRET: 'secret-test-meeting-flow', FILE_STORAGE_MIN_FREE_MB: '0',
-    LLM_MODEL: 'mock', LLM_BASE_URL: providerUrl, STT_MODEL: 'mock', STT_BASE_URL: providerUrl }), root, cleanAnalyzer);
+    LLM_MODEL: 'mock', LLM_BASE_URL: providerUrl, STT_MODEL: 'mock', STT_BASE_URL: providerUrl, STT_COST_PER_AUDIO_MIN: '0.006' }), root, cleanAnalyzer);
   await new Promise<void>((done) => ctx.server.listen(0, '127.0.0.1', done));
   t.after(async () => { await ctx.close(); provider.close(); fs.rmSync(root, { recursive: true, force: true }); });
   const base = 'http://127.0.0.1:' + (ctx.server.address() as AddressInfo).port + '/api';
@@ -118,7 +118,9 @@ test('STT par prise, échecs multiples, reprise ciblée et CR depuis l’audio e
   assert.equal(afterRetry[0].result.id, report.file.id);
   assert.equal(prompts.length, 2);
   const download = (id: number) => fetch(base + '/files/' + id + '/download', { headers: auth }).then((r) => r.text());
-  const expected = '# Compte rendu\nLivraison vendredi.\n\n## Fin';
+  const prefix = '# Compte rendu\nLivraison vendredi.\n\n## Fin\n\n---\n\n### Transcription vocale (STT)\n\n**Coût STT estimé de la prise** · ';
+  const expected = prefix + '0,0003 USD\n\n3 envois transcrits · 3 s d’audio cumulé · hors génération du compte rendu.'
+    + ' Tentatives sans succès confirmé exclues du calcul (4).\n';
   assert.equal(await download(report.file.id), expected);
   await post('/messages', { content: '@assistant fais-moi le compte rendu de la dernière réunion' });
   const last = await waitMessage(/^# Compte rendu/);
@@ -151,7 +153,9 @@ test('STT par prise, échecs multiples, reprise ciblée et CR depuis l’audio e
   const all = await notifications();
   assert.equal(all.length, 2);
   assert.equal(all[0].result.id, automatic.files[0].id);
-  assert.equal(await download(automatic.files[0].id), expected);
+  assert.equal(await download(automatic.files[0].id), prefix
+    + '0,0002 USD\n\n2 envois transcrits · 2 s d’audio cumulé · hors génération du compte rendu.\n');
+  assert.ok(prompts.every(prompt => !prompt.includes('Coût STT')));
   assert.equal(prompts.length, 6);
   assert.doesNotMatch(prompts[4], /Étape 3/);
 });

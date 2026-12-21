@@ -61,8 +61,13 @@ export async function deriveDocument(deps: DeriveDeps, file: FileRow, kind: Deri
   }
   if (file.call_id !== null) context += '\n\n' + deps.db.recordingSegments.context(file.call_id, false) + '\nIntègre les précisions écrites des participants et leurs réponses à @assistant. Les corrections humaines marquées editedBy sont prioritaires. Les suggestions de l’IA restent à confirmer. Une étiquette [Micro · X] désigne le compte du micro. Celui-ci peut être partagé. Sans étiquette, le locuteur est inconnu. Ne confonds pas le compte qui parle, le demandeur et le responsable. Seuls une validation humaine ou un engagement explicite et sans ambiguïté permettent de confirmer une attribution. Mentionne les lacunes signalées dans la prise. Ne déduis aucun responsable d’un pronom ou de la liste des participants. Pour chaque action à suivre, préciser le responsable, l’échéance et la prochaine étape uniquement s’ils sont attestés. Sinon indiquer « à confirmer ». Si l’appel est encore en cours, ce compte rendu reste provisoire.';
   const evidence = await meetingEvidence(deps, kind, text, context);
-  const out = await completeMeetingText(deps, deriveMessage(kind, evidence.text, evidence.context, evidence.condensed), 'derive-' + kind);
+  const content = await completeMeetingText(deps, deriveMessage(kind, evidence.text, evidence.context, evidence.condensed), 'derive-' + kind);
   if (!deps.db.getFileById(file.id)) throw new HttpError(404, 'Le document source a été supprimé pendant la génération.');
+  // Métadonnées vérifiées ajoutées hors du modèle, uniquement pour la prise
+  // source du document, même si plusieurs REC ont eu lieu dans cet appel.
+  const take = kind === 'cr' && file.meeting_artifact === 'transcript' && file.source_file_id !== null
+    ? deps.db.getRecordingByFile(file.source_file_id) : undefined;
+  const out = take && take.call_id === file.call_id ? content + deps.db.sttUsage.report(take.id) : content;
   const base = file.name.replace(/\.[^.]+$/, '');
   const outName = `${base} — ${kind === 'resume' ? 'résumé' : 'compte-rendu'}.md`;
   const fname = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${outName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80)}`;
