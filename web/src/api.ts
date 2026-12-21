@@ -1,4 +1,4 @@
-import type { LiveMeeting, LiveEdit, AdminStats, CallInfo, DocumentIds, FileEvent, FileFilters, FileItem, FileSort, Folder, Mention, MentionNotification, Message, MessageFile, MoveConflict, MoveDecision, NotificationPage, Room, RoomInvitation, RoomMember, RoomSession, User } from './types';
+import type { CallStt, LiveMeeting, LiveEdit, AdminStats, CallInfo, DocumentIds, FileEvent, FileFilters, FileItem, FileSort, Folder, Mention, MentionNotification, Message, MessageFile, MoveConflict, MoveDecision, NotificationPage, Room, RoomInvitation, RoomMember, RoomSession, User } from './types';
 import type { AgendaAssistantResponse, Meeting, MeetingInput, MeetingResponse, RecentRecording } from './types';
 import type { FileNotice, MessageReceipt, UnreadMessages } from './types';
 import type { SecurityPolicy, SecurityState } from './types';
@@ -303,6 +303,7 @@ export const api = {
     },
   },
   calls: {
+    stt: (id: number, signal: AbortSignal) => req<CallStt>(`/api/calls/${id}/stt`, { signal, cache: 'no-store' }),
     live: (id: number, signal: AbortSignal) => req<LiveMeeting>(`/api/calls/${id}/live`, { signal, cache: 'no-store' }),
     editLive: (id: number, change: LiveEdit) => req<{ draft: LiveMeeting['draft'] }>(`/api/calls/${id}/live`,
       { method: 'PATCH', body: JSON.stringify(change) }),

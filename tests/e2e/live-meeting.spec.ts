@@ -100,7 +100,14 @@ test('direct à deux, source, correction protégée, révision automatique et ar
     await b.getByRole('button', { name: /Compte rendu/ }).click();
     await expect(b.getByText('Relire le pipeline')).toBeVisible();
     await expect.poll(() => b.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const sttBar = hugo.getByRole('button', { name: /Suivi STT/ });
+    await expect(sttBar).toContainText('Tarif non renseigné');
+    await expect.poll(() => sttBar.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await hugo.screenshot({ path: testInfo.outputPath('mobile.png') });
+    await sttBar.click();
+    const detail = hugo.getByRole('dialog', { name: 'Flux de transcription' });
+    await expect(detail).toContainText('Audio mixé');
+    await detail.getByRole('button', { name: 'Fermer le suivi STT' }).click();
     await b.getByRole('button', { name: 'Rétracter le direct' }).click();
     await hugo.setViewportSize({ width: 1280, height: 800 });
     await hugo.getByRole('button', { name: 'Partager mon écran' }).click();
@@ -117,6 +124,7 @@ test('direct à deux, source, correction protégée, révision automatique et ar
     await expect(a.getByRole('heading', { name: 'Compte rendu', exact: true })).toBeVisible();
     await expect(a.getByText('Mise en production lundi.')).toBeVisible();
     await expect(a.getByRole('button', { name: 'Lire la transcription complète' })).toBeVisible();
+    await expect(a).toContainText('Tarif non renseigné');
     expect(finalPrompt).toContain('Relire le pipeline');
     expect(notes).toBe(2);
     const audio = ctx.db.callFiles(1).find(f => f.meeting_artifact === 'recording')!;
