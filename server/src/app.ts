@@ -222,7 +222,8 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     const account = directory.getAccount(userId);
     return Boolean(account && directory.accessRoom(account, roomId));
   });
-  config = { ...config, reviewAI: (messages, userId) => guard.protect(messages, userId) };
+  config = { ...config, planeReports: config.PLANE_ROOM_ID === String(roomId),
+    reviewAI: (messages, userId) => guard.protect(messages, userId) };
   mountSecurity(app, db.security, guard, () => broadcast({ type: 'securityPolicyChanged' }), (userId) => notifyUser(userId, { type: 'securityMaskingChanged' }));
   const typing = new Map<WebSocket, { user: PublicUser; timer: NodeJS.Timeout }>();
   const commandTasks = new Set<Promise<void>>();
@@ -1585,7 +1586,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     const change = editSchema.safeParse(req.body);
     if (!change.success) { res.status(400).json({ error: 'Correction invalide.' }); return; }
     const state = db.recordingSegments.assistance(id);
-    const draft = editNotes(readNotes(state?.notes), change.data, req.user!.name);
+    const draft = editNotes(readNotes(state?.notes), change.data, req.user!.name, req.user!.id);
     if (!draft) { res.status(409).json({ error: 'Le brouillon a changé. Relisez la dernière version avant de corriger.' }); return; }
     db.recordingSegments.saveEdit(id, JSON.stringify(draft));
     liveChanged(id);

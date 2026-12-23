@@ -54,7 +54,7 @@ export class CallAssistant {
       const evidence = passages.filter(row => refs.includes(row.id) ||
         Number(row.id.slice(1)) > (row.author ? draft.lastAnswer : draft.lastSegment - 2));
       const { synthese, decisions, actions } = draft;
-      const context = JSON.stringify({ brouillon: { synthese, decisions, actions },
+      const context = JSON.stringify({ brouillon: { synthese, decisions, actions: actions.map(({ claimedBy, ...rest }) => rest) },
         passages: evidence.map(row => ({ id: row.id, auteur: row.author, texte: row.text!.slice(0, 800) })) });
       const result = await askLLM(this.config, [
         { role: 'system', content: instructions },

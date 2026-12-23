@@ -1,4 +1,4 @@
-import type { Passage } from './live.js';
+import { readNotes, type Passage } from './live.js';
 import type { DatabaseSync } from 'node:sqlite';
 
 export interface RecordingSegment {
@@ -334,7 +334,8 @@ export class RecordingStore {
     const state = this.assistance(callId);
     const transcript = includeTranscript ? this.callTranscript(callId) : '';
     return [transcript ? 'Transcription cumulée de l’appel (fin récente) :\n' + transcript.slice(-28000) : '',
-      state?.notes && state.notes !== '{}' ? 'Notes provisoires de l’assistant, à vérifier et à rapprocher des propos des participants :\n' + state.notes : '',
+      state?.notes && state.notes !== '{}' ? 'Notes provisoires de l’assistant, à vérifier et à rapprocher des propos des participants :\n' +
+        JSON.stringify(readNotes(state.notes), (key, value) => key === 'claimedBy' ? undefined : value) : '',
       'Questions et échanges écrits associés à l’appel :\n' + this.writtenContext(callId)].filter(Boolean).join('\n\n');
   }
 }
