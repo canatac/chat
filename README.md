@@ -1,3 +1,5 @@
+**Actions de réunion dans Plane** — [Installer le connecteur Community 1.5.1, relier les membres du salon, publier au backlog et préparer un cycle](docs/chatroom-plane.md).
+
 **Suivi STT** — [Voir les envois par micro, configurer le tarif et retrouver le coût dans le compte rendu](docs/tickets/CHAT-CALL-009.md).
 
 **Enregistrement serveur** — [Pistes par participant, départ de l’initiateur, capacité et installation](docs/tickets/CHAT-CALL-008.md).
