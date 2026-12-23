@@ -1,3 +1,4 @@
+import { mountPlane } from './plane/routes.js';
 import express from 'express';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -1437,6 +1438,13 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       && (call.meeting_id === null || canEnterMeeting(db, call.meeting_id, userId, directory.role(account)));
   }
 
+  const plane = mountPlane(app, { config, roomId, db, directory, analyzer, mayReadCall, track: trackTask,
+    notify(callId, viewer) {
+      for (const id of online.keys()) {
+        if ((!viewer || viewer === id) && mayReadCall(db.getCallById(callId), id)) notifyUser(id, { type: 'planeChanged' });
+      }
+    } });
+
   function mayProcess(file: FileRow, userId: number) {
     return file.call_id === null || mayReadCall(db.getCallById(file.call_id), userId);
   }
@@ -2081,6 +2089,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   })());
   return { app, db, broadcast, connect, onlineUserIds, activateContact, removeMember, revokeSessions, archive, guard, integrationNotification,
     saveBeforeShutdown() {
+      plane?.stop();
       // Ne pas attendre le fournisseur vocal pour conserver la dernière fenêtre.
       // L'assemblage est repris à la prochaine ouverture du salon.
       for (const id of disconnectTimers.keys()) clearDisconnect(id);
@@ -2211,6 +2220,8 @@ export function createServer(config: Config, dataDir: string, analyzer?: Analyze
   });
 
   runtimeFor(LEGACY_ROOM_ID);
+  const planeRoomId = Number(config.PLANE_ROOM_ID);
+  if (Number.isSafeInteger(planeRoomId) && planeRoomId > 0 && directory.getRoom(planeRoomId)?.archived_at === null) runtimeFor(planeRoomId);
   return {
     config,
     db,
