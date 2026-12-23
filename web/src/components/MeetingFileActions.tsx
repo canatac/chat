@@ -1,3 +1,4 @@
+import PlaneActions from './PlaneActions';
 import { Box, Button, Typography } from '@mui/material';
 import { useState } from 'react';
 import { TranscriptionProgress, useTranscriptions } from './TranscriptionProgress';
@@ -7,7 +8,7 @@ import type { MeetingArtifact } from '../types';
 import MeetingDocumentDialog from './MeetingDocumentDialog';
 
 interface Props {
-  file: Pick<MeetingArtifact, 'id' | 'kind' | 'name' | 'mime' | 'size'>;
+  file: Pick<MeetingArtifact, 'id' | 'kind' | 'callId' | 'name' | 'mime' | 'size'>;
   hasReport?: boolean;
   onRead?: (file: MeetingArtifact) => void;
   onChanged?: () => void;
@@ -41,6 +42,7 @@ export default function MeetingFileActions({ file, hasReport, onRead, onChanged 
 
   return <>
     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.5 }}>
+      {!audio && <PlaneActions callId={file.callId} />}
       {audio && <Button size="small" disabled={!!pending || !!job} onClick={() => void run('transcript')}>Transcrire</Button>}
       {audio && <Button size="small" disabled={!!pending || !!job} onClick={() => void run('transcript', true)}>Retranscrire depuis l’audio</Button>}
       {!onRead && !audio && <Button size="small" onClick={() => read(file)}>Lire {file.kind === 'report' ? 'le compte rendu' : 'la transcription'}</Button>}

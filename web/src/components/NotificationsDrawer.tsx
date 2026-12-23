@@ -5,6 +5,7 @@ import { mentionLabel } from '../systemNotifications';
 import { chatColors } from '../theme';
 import type { MeetingArtifact, MentionNotification } from '../types';
 import type { FileFeed } from '../useFileNotices';
+import type { PlaneFeed } from './PlaneActions';
 import FileNotifications from './FileNotifications';
 import type useMentionNotifications from '../useMentionNotifications';
 
@@ -15,19 +16,21 @@ interface Props {
   onClose: () => void;
   feed: ReturnType<typeof useMentionNotifications>;
   files: FileFeed;
+  plane: PlaneFeed;
   onReadFile: (file: MeetingArtifact) => void;
   opening: number | null;
   openError: string | null;
   onOpenMessage: (item: MentionNotification) => void;
 }
 
-export default function NotificationsDrawer({ open, onClose, feed, files, onReadFile, opening, openError, onOpenMessage }: Props) {
+export default function NotificationsDrawer({ open, onClose, feed, files, plane, onReadFile, opening, openError, onOpenMessage }: Props) {
   const { page, loading, error, read, load, systemSupported, systemEnabled, systemPending, systemError, toggleSystem } = feed;
   const latestId = page.notifications[0]?.id;
-  const count = page.unread + files.count;
+  const count = page.unread + files.count + plane.count;
   function readAll() {
     if (latestId && page.unread) void read({ through: latestId });
     if (files.readable.length) void files.read(files.readable);
+    plane.read(plane.readable);
   }
   const actionStyle = { textTransform: 'none', fontWeight: 700, minHeight: 42 } as const;
 
@@ -47,7 +50,7 @@ export default function NotificationsDrawer({ open, onClose, feed, files, onRead
       </Box>
       <Box sx={{ minHeight: 45, px: 2, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1, borderBottom: '1px solid ' + chatColors.border }}>
         <Typography variant="caption" sx={{ color: chatColors.muted, fontWeight: 650 }}>{count} non lue{count === 1 ? '' : 's'}</Typography>
-        <Button size="small" disabled={(!page.unread && !files.readable.length) || loading} onClick={readAll} sx={actionStyle}>
+        <Button size="small" disabled={(!page.unread && !files.readable.length && !plane.readable.length) || loading} onClick={readAll} sx={actionStyle}>
           Tout marquer comme lu
         </Button>
       </Box>
@@ -57,8 +60,23 @@ export default function NotificationsDrawer({ open, onClose, feed, files, onRead
             {openError ?? error}
           </Alert>
         )}
+        {plane.items.length > 0 && <List disablePadding aria-label="Publications Plane">
+          {plane.items.map(item => <ListItem disablePadding key={item.batch} sx={{ mb: 0.6 }}>
+            <ListItemButton component="button" onClick={() => {
+              if (!item.waiting) plane.read([item]);
+              onClose(); plane.open(item);
+            }} sx={{ display: 'block', borderRadius: '10px', bgcolor: item.seen ? chatColors.surface : chatColors.accentSoft }}>
+              <Typography variant="body2" fontWeight={item.seen ? 500 : 700}>Plane · Appel n° {item.callId}</Typography>
+              <Typography variant="body2" color={item.waiting ? 'text.primary' : item.failed ? 'error.main' : 'success.main'}>
+                {item.waiting ? 'En cours' : item.failed ? '✗ À vérifier' : '✓ Lot traité'} · {item.done} sur {item.done + item.waiting + item.failed} réussies
+                {!!item.failed && ' · ' + item.failed + ' en erreur'}
+              </Typography>
+              <Typography variant="caption">{time.format(new Date(item.updated))}</Typography>
+            </ListItemButton>
+          </ListItem>)}
+        </List>}
         <FileNotifications feed={files} onRead={onReadFile} />
-        {!page.notifications.length && !files.items.length && !files.error && (
+        {!page.notifications.length && !files.items.length && !plane.items.length && !files.error && (
           <Box sx={{ py: 4, textAlign: 'center', color: chatColors.muted }}>
             {loading ? <CircularProgress aria-label="Chargement des notifications" size={24} /> : <Typography variant="body2">Aucune notification.</Typography>}
           </Box>

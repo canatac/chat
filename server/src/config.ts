@@ -32,6 +32,15 @@ const envSchema = z.object({
   MINIAPP_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
   MINIAPP_TIME_ZONE: z.string().refine((value) => { try { new Intl.DateTimeFormat('fr', { timeZone: value }); return true; } catch { return false; } }, 'Fuseau invalide').default('Europe/Paris'),
   AGENDA_TIME_ZONE: z.string().refine((value) => { try { new Intl.DateTimeFormat('fr', { timeZone: value }); return true; } catch { return false; } }, 'Fuseau invalide').default('Europe/Paris'),
+  PLANE_URL: z.string().trim().default(''),
+  PLANE_API_KEY: z.string().trim().default(''),
+  PLANE_ROOM_ID: z.string().trim().default(''),
+  PLANE_WORKSPACE: z.string().trim().default(''),
+  PLANE_PROJECT_ID: z.string().trim().default(''),
+  PLANE_BACKLOG_STATE_ID: z.string().trim().default(''),
+  PLANE_TODO_STATE_ID: z.string().trim().default(''),
+  PLANE_PUBLISHERS: z.string().trim().default(''),
+  PLANE_READ_ONLY: z.string().trim().default('1'),
   TIKA_URL: z.string().url().default('http://127.0.0.1:9998'),
   RAG_TOP_K: z.coerce.number().int().min(1).max(20).default(5),
   RAG_CHUNK_SIZE: z.coerce.number().int().min(200).max(4000).default(1200),
@@ -59,6 +68,7 @@ const envSchema = z.object({
 
 export type Config = z.infer<typeof envSchema> & {
   reviewAI?: (messages: ChatMessage[], userId?: number) => Promise<ChatMessage[]>;
+  planeReports?: boolean;
   fileResources?: FileResources;
   documents?: DocumentQueue;
   mediaTasks?: MediaTasks;

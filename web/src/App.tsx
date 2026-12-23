@@ -1,3 +1,4 @@
+import { PlaneProvider } from './components/PlaneActions';
 import { Alert, Box, Button, CircularProgress, Stack, Typography } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, getToken, openRoom, selectedRoom, setToken } from './api';
@@ -110,7 +111,7 @@ export default function App() {
 
   const { user, rooms } = session;
   return (
-    <>
+    <PlaneProvider key={String(roomId) + '-' + user.id} room={roomId}>
       {room ? (
         <Chat key={`${room.id}:${user.id}`} token={token} user={user} room={room} adminOpen={adminOpen} onAdmin={() => setAdminOpen(true)} onLogout={logout} />
       ) : (
@@ -124,6 +125,6 @@ export default function App() {
       {adminOpen && (user.role === 'admin' || user.role === 'superadmin') && (
         <RoomAdminDialog user={user} rooms={rooms} currentRoomId={roomId} onClose={() => setAdminOpen(false)} onRoomChange={updateRoom} onRoomsLoaded={updateDirectory} onMemberChange={updateMember} />
       )}
-    </>
+    </PlaneProvider>
   );
 }

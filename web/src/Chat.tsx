@@ -24,6 +24,7 @@ import { chatColors } from './theme';
 import type { AgendaAssistantResponse, CallInfo, ConversationActivity, Meeting, MeetingArtifact, MentionNotification, Message, Room, User } from './types';
 import useMentionNotifications from './useMentionNotifications';
 import { useFileNotices } from './useFileNotices';
+import { usePlaneNotices } from './components/PlaneActions';
 import { FileToast } from './components/FileNotifications';
 import useMessageActivity from './useMessageActivity';
 import useCallRingtone from './useCallRingtone';
@@ -117,6 +118,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
   const [unreadError, setUnreadError] = useState(false);
   const feed = useMentionNotifications(socket, connection === 'online', room, user.id);
   const files = useFileNotices(socket, connection === 'online');
+  const plane = usePlaneNotices(socket, connection === 'online');
   function openNotifications() {
     if (window.document.fullscreenElement) void window.document.exitFullscreen().catch(() => {});
     setNotificationError(null);
@@ -125,6 +127,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
     files.clearAlerts();
     void feed.load();
     files.load();
+    plane.reload();
   }
   useEffect(() => {
     if (notificationsOpen && files.toast) files.clearAlerts();
@@ -512,7 +515,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
         recording={Boolean(call?.recording)}
         pendingInvitations={pendingInvitations}
         agendaOpen={agendaOpen}
-        unreadNotifications={feed.page.unread + files.count}
+        unreadNotifications={feed.page.unread + files.count + plane.count}
         notificationsOpen={notificationsOpen}
         ringtoneActive={ringtone.enabled && ringtone.ready}
         onRingtoneToggle={ringtone.toggle}
@@ -661,7 +664,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
         </Alert>
       </Snackbar>
 
-      <NotificationsDrawer open={notificationsOpen} onClose={() => setNotificationsOpen(false)} feed={feed}
+      <NotificationsDrawer open={notificationsOpen} onClose={() => setNotificationsOpen(false)} feed={feed} plane={plane}
         files={files} onReadFile={file => { setNotificationsOpen(false); setDocument(file); }}
         opening={openingNotification} openError={notificationError} onOpenMessage={(item) => void openNotification(item)} />
       {!notificationsOpen && !feed.toast && !agendaOpen && calendarMessage === undefined && !document &&
@@ -700,7 +703,7 @@ export default function Chat({ token, user, room, adminOpen, onAdmin, onLogout }
       {(user.role === 'admin' || user.role === 'superadmin') && <AdminDialog open={statsOpen} onClose={() => setStatsOpen(false)} />}
       <CallDialog
         open={callOpen}
-        bell={<NotificationBell unreadNotifications={feed.page.unread + files.count} notificationsOpen={notificationsOpen} onNotifications={openNotifications} />}
+        bell={<NotificationBell unreadNotifications={feed.page.unread + files.count + plane.count} notificationsOpen={notificationsOpen} onNotifications={openNotifications} />}
         onClose={() => setCallOpen(false)}
         user={user}
         users={users}

@@ -1,3 +1,4 @@
+import { mountPlane } from './plane/routes.js';
 import express from 'express';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -222,7 +223,8 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     const account = directory.getAccount(userId);
     return Boolean(account && directory.accessRoom(account, roomId));
   });
-  config = { ...config, reviewAI: (messages, userId) => guard.protect(messages, userId) };
+  config = { ...config, planeReports: config.PLANE_ROOM_ID === String(roomId),
+    reviewAI: (messages, userId) => guard.protect(messages, userId) };
   mountSecurity(app, db.security, guard, () => broadcast({ type: 'securityPolicyChanged' }), (userId) => notifyUser(userId, { type: 'securityMaskingChanged' }));
   const typing = new Map<WebSocket, { user: PublicUser; timer: NodeJS.Timeout }>();
   const commandTasks = new Set<Promise<void>>();
@@ -1436,6 +1438,13 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
       && (call.meeting_id === null || canEnterMeeting(db, call.meeting_id, userId, directory.role(account)));
   }
 
+  const plane = mountPlane(app, { config, roomId, db, directory, analyzer, mayReadCall, track: trackTask,
+    notify(callId, viewer) {
+      for (const id of online.keys()) {
+        if ((!viewer || viewer === id) && mayReadCall(db.getCallById(callId), id)) notifyUser(id, { type: 'planeChanged' });
+      }
+    } });
+
   function mayProcess(file: FileRow, userId: number) {
     return file.call_id === null || mayReadCall(db.getCallById(file.call_id), userId);
   }
@@ -1585,7 +1594,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
     const change = editSchema.safeParse(req.body);
     if (!change.success) { res.status(400).json({ error: 'Correction invalide.' }); return; }
     const state = db.recordingSegments.assistance(id);
-    const draft = editNotes(readNotes(state?.notes), change.data, req.user!.name);
+    const draft = editNotes(readNotes(state?.notes), change.data, req.user!.name, req.user!.id);
     if (!draft) { res.status(409).json({ error: 'Le brouillon a changé. Relisez la dernière version avant de corriger.' }); return; }
     db.recordingSegments.saveEdit(id, JSON.stringify(draft));
     liveChanged(id);
@@ -2080,6 +2089,7 @@ function createRoomRuntime(config: Config, dataDir: string, db: DB, roomId: numb
   })());
   return { app, db, broadcast, connect, onlineUserIds, activateContact, removeMember, revokeSessions, archive, guard, integrationNotification,
     saveBeforeShutdown() {
+      plane?.stop();
       // Ne pas attendre le fournisseur vocal pour conserver la dernière fenêtre.
       // L'assemblage est repris à la prochaine ouverture du salon.
       for (const id of disconnectTimers.keys()) clearDisconnect(id);
@@ -2210,6 +2220,8 @@ export function createServer(config: Config, dataDir: string, analyzer?: Analyze
   });
 
   runtimeFor(LEGACY_ROOM_ID);
+  const planeRoomId = Number(config.PLANE_ROOM_ID);
+  if (Number.isSafeInteger(planeRoomId) && planeRoomId > 0 && directory.getRoom(planeRoomId)?.archived_at === null) runtimeFor(planeRoomId);
   return {
     config,
     db,

@@ -12,6 +12,7 @@ import { RecordingStore } from './recordings/store.js';
 import { FileNoticeStore } from './file-notices.js';
 import { MiniAppStore } from './miniapps/store.js';
 import { IntegrationError } from './integrations/store.js';
+import { PlaneStore } from './plane/store.js';
 import { CalendarStore } from './calendar/store.js';
 import type { NotificationMetadata } from './calendar/schema.js';
 
@@ -161,6 +162,7 @@ export class DB {
   private db: DatabaseSync;
   readonly agenda: AgendaStore;
   readonly calendar: CalendarStore;
+  readonly plane: PlaneStore;
   readonly receipts: MessageReceipts;
   readonly security: SecurityStore;
   readonly recordingSegments: RecordingStore;
@@ -325,6 +327,7 @@ export class DB {
     }
     this.agenda = new AgendaStore(this.db);
     this.calendar = new CalendarStore(this.db);
+    this.plane = new PlaneStore(this.db);
     this.receipts = new MessageReceipts(this.db);
     this.security = new SecurityStore(this.db);
     this.recordingSegments = new RecordingStore(this.db);

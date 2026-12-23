@@ -26,7 +26,8 @@ export const responseSchema = z.object({
 const correction = { editedBy: z.string().optional() };
 const notes = z.object({
   revision: z.number(), updatedAt: z.number(), publishedAt: z.number(), lastAnswer: z.number(), lastSegment: z.number(),
-  synthese: z.string(), decisions: z.array(decision.extend(correction)), actions: z.array(action.extend(correction)),
+  synthese: z.string(), decisions: z.array(decision.extend(correction)),
+  actions: z.array(action.extend({ ...correction, claimedBy: z.number().int().positive().optional() })),
 });
 export type Notes = z.infer<typeof notes>;
 
@@ -49,7 +50,7 @@ export const editSchema = z.object({
   claim: z.boolean().optional(), deadline: z.string().trim().max(100).optional(),
 }).strict();
 
-export function editNotes(draft: Notes, change: z.infer<typeof editSchema>, name: string): Notes | undefined {
+export function editNotes(draft: Notes, change: z.infer<typeof editSchema>, name: string, userId?: number): Notes | undefined {
   if (change.revision !== draft.revision) return;
   const next = { ...draft, revision: draft.revision + 1, updatedAt: Date.now() };
   if (change.section === 'decisions') {
@@ -63,6 +64,8 @@ export function editNotes(draft: Notes, change: z.infer<typeof editSchema>, name
     next.actions = draft.actions.slice();
     next.actions[change.index] = { ...row, action: change.text, echeance: change.deadline || null,
       responsable: change.claim ? name : null, confirme: !!change.claim, editedBy: name };
+    if (change.claim && userId) next.actions[change.index].claimedBy = userId;
+    else delete next.actions[change.index].claimedBy;
   }
   return next;
 }
