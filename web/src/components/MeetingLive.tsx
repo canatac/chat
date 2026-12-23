@@ -1,3 +1,4 @@
+import PlaneActions from './PlaneActions';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, FormControlLabel, IconButton, TextField } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
@@ -211,6 +212,7 @@ export default function MeetingLive({ callId, socket, recording, name, onClose, 
             <small aria-live="polite">{report ? "Rapport de la prise" : draft.revision ? 'Brouillon · v' + draft.revision + ' · ' + time(draft.updatedAt) : 'Brouillon'}</small>
           </div>
           <div className="live-scroll">
+            {!recording && <PlaneActions callId={callId} />}
             {report ? <Report key={report.id} file={report} onRead={onRead} /> : <>
               {status && <p role="status">{status}</p>}
               {edit && recording && <form ref={form} onSubmit={event => { event.preventDefault(); void save(); }}>

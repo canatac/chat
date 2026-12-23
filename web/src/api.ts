@@ -1,3 +1,4 @@
+import type { Review, Submission, Options, Setup, Notice, Plan } from './plane';
 import type { CallStt, LiveMeeting, LiveEdit, AdminStats, CallInfo, DocumentIds, FileEvent, FileFilters, FileItem, FileSort, Folder, Mention, MentionNotification, Message, MessageFile, MoveConflict, MoveDecision, NotificationPage, Room, RoomInvitation, RoomMember, RoomSession, User } from './types';
 import type { AgendaAssistantResponse, Meeting, MeetingInput, MeetingResponse, RecentRecording } from './types';
 import type { FileNotice, MessageReceipt, UnreadMessages } from './types';
@@ -117,7 +118,25 @@ async function miniAppDownload(id: string, kind: 'page' | 'export', signal?: Abo
   return response;
 }
 
+const planeCall = (id: number) => '/api/plane/calls/' + id;
+const postPlane = <T>(url: string, value: unknown) => req<T>(url, { method: 'POST', body: JSON.stringify(value) });
+
 export const api = {
+  plane: {
+    notices: (signal: AbortSignal) => req<Notice[]>('/api/plane/notices', { signal }),
+    seen: (items: Notice[]) => postPlane<Notice[]>('/api/plane/notices', items.map(({ batch, revision }) => ({ batch, revision }))),
+    plan: (id: number, payload: Plan) => postPlane<Review>(planeCall(id) + '/plan', payload),
+    status: (signal: AbortSignal) => req<{ enabled: boolean }>('/api/plane', { signal }),
+    setup: () => req<Setup>('/api/plane/setup'),
+    map: (version: number, links: Record<number, string>) => postPlane<Pick<Setup, 'links' | 'version'>>('/api/plane/setup', { version, links }),
+    read: (id: number) => req<Review>(planeCall(id)),
+    options: (id: number) => req<Options>(planeCall(id) + '/options'),
+    save: (id: number, payload: Submission) => postPlane<Review>(planeCall(id), payload),
+    scan: (id: number, revision: number) => postPlane<Review>(planeCall(id) + '/scan', { revision }),
+    retry: (call: number, revision: number, id: string) => postPlane<Review>(planeCall(call) + '/retry', { revision, id }),
+    createCycle: (id: number, value: { name: string; start: string; end: string }) =>
+      postPlane<{ id: string }>(planeCall(id) + '/cycles', value),
+  },
   calendar: {
     scanHistory: (input: { before?: number; through?: number; draftLimit?: number }, signal?: AbortSignal) =>
       req<CalendarHistoryPage>('/api/calendar/history/scan', { method: 'POST', body: JSON.stringify(input), signal }),

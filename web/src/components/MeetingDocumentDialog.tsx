@@ -1,3 +1,4 @@
+import PlaneActions from './PlaneActions';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, TextField, Typography } from '@mui/material';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -70,6 +71,7 @@ export default function MeetingDocumentDialog({ file, notice, onClose }: { file:
         ))}
       </DialogContent>
       <DialogActions sx={{ flexWrap: 'wrap' }}>
+        <PlaneActions callId={file.callId} />
         {document?.text && <ContentActions subject={subject} markdown={markdown}
           getContent={() => markdown ? renderedContent(content.current) : { text: document.text }} />}
         <Button disabled={!document} startIcon={<DownloadOutlinedIcon />} onClick={() => { if (document) saveBlob(document.blob, file.name); }}>

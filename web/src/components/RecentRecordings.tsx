@@ -1,3 +1,4 @@
+import PlaneActions from './PlaneActions';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import { Alert, Box, Button, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
@@ -69,6 +70,7 @@ export default function RecentRecordings({ socket, meetingId }: { socket: ChatSo
                     ? 'La fin peut manquer. Réessayez l’envoi dans l’onglet d’origine si possible. La copie reste privée.'
                     : 'Fichier en attente. Demandez à ' + row.owner + ' de vérifier l’envoi dans son onglet d’appel.')}
             </Typography>}
+          <PlaneActions callId={row.callId} />
           {(row.file || row.copyId) && <Button size="small" startIcon={<DownloadOutlinedIcon />}
             disabled={!!busy} onClick={() => void download(row, key)}>
             {busy === key ? 'Préparation…' : row.file ? 'Télécharger' : 'Récupérer une copie'}

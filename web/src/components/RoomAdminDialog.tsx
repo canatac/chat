@@ -1,3 +1,4 @@
+import PlaneActions from './PlaneActions';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -326,6 +327,7 @@ export default function RoomAdminDialog({ user, rooms, currentRoomId, onClose, o
             {loading && <CircularProgress size={25} aria-label="Chargement du salon" />}
             {room && !loading && (
               <>
+                {currentRoomId === room.id && !room.archivedAt && <PlaneActions callId="setup" />}
                 <RoomApiTokens key={room.id} roomId={room.id} archived={room.archivedAt !== null} />
                 {room.archivedAt === null && (
                   <Stack gap={1.4} sx={{ ...row, bgcolor: chatColors.surface }}>
